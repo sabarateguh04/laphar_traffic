@@ -7,7 +7,7 @@ export default function App() {
   const [now, setNow] = useState(new Date());
   const [backendOk, setBackendOk] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
-  const [authUser, setAuthUser] = useState(null);
+  const [authSession, setAuthSession] = useState(null); // { username, role } | null
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
@@ -20,9 +20,13 @@ export default function App() {
     async function checkAuth() {
       try {
         const res = await getAuthMe();
-        if (active) setAuthUser(res?.authenticated ? res.username : null);
+        if (active) {
+          setAuthSession(
+            res?.authenticated ? { username: res.username, role: res.role || "operator" } : null
+          );
+        }
       } catch {
-        if (active) setAuthUser(null);
+        if (active) setAuthSession(null);
       } finally {
         if (active) setAuthLoading(false);
       }
@@ -30,7 +34,7 @@ export default function App() {
     checkAuth();
 
     function handleUnauthorized() {
-      setAuthUser(null);
+      setAuthSession(null);
     }
     window.addEventListener("auth:unauthorized", handleUnauthorized);
     return () => {
@@ -64,7 +68,7 @@ export default function App() {
     } catch {
       // tetap hapus state lokal meski request logout gagal
     } finally {
-      setAuthUser(null);
+      setAuthSession(null);
       setLoggingOut(false);
     }
   }
@@ -77,11 +81,12 @@ export default function App() {
     );
   }
 
-  if (!authUser) {
-    return <LoginPage onSuccess={(u) => setAuthUser(u)} />;
+  if (!authSession) {
+    return <LoginPage onSuccess={(session) => setAuthSession(session)} />;
   }
 
   const jam = now.toLocaleTimeString("id-ID", { hour12: false });
+  const isAdmin = authSession.role === "admin";
 
   return (
     <div className="h-screen flex flex-col bg-[#0b0e13] overflow-hidden">
@@ -99,7 +104,18 @@ export default function App() {
             <span className="font-mono text-[#c5d0dc]">{jam}</span>
           </div>
           <div className="h-4 w-px bg-[#2a3240]" />
-          <span className="font-mono text-[#8b97a8] hidden sm:inline">{authUser}</span>
+          <div className="hidden sm:flex items-center gap-1.5">
+            <span className="font-mono text-[#c5d0dc]">{authSession.username}</span>
+            <span
+              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold border ${
+                isAdmin
+                  ? "border-[#2f6fed]/60 bg-[#2f6fed]/20 text-blue-200"
+                  : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+              }`}
+            >
+              {isAdmin ? "ADMIN" : "OPERATOR"}
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleLogout}
@@ -111,7 +127,7 @@ export default function App() {
         </div>
       </header>
 
-      <IntegrationPage />
+      <IntegrationPage userRole={authSession.role} />
 
       <footer className="h-7 shrink-0 px-3 flex items-center gap-4 bg-[#090c11] border-t border-[#232a36] text-[11px] text-[#8b97a8]">
         <span className="flex items-center gap-1.5">

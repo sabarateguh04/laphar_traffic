@@ -2,6 +2,7 @@
 import datetime
 import decimal
 import json
+import logging
 import re
 import time
 import uuid
@@ -11,9 +12,10 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth import require_auth
+from app.auth import require_admin
 from app.config import settings
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 
 
@@ -47,6 +49,15 @@ LAPHAR_CODES = [c for loc in LAPHAR_LOCATIONS for c in (loc["in_code"], loc["out
 
 _DANGEROUS_KEYWORDS_RE = re.compile(
     r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy|call|do|execute)\b",
+    re.IGNORECASE,
+)
+
+_BLOCKED_PG_IDENTIFIERS_RE = re.compile(
+    r"\b(pg_shadow|pg_authid|pg_auth_members|pg_user_mappings|pg_foreign_server|pg_roles|"
+    r"pg_read_file|pg_read_binary_file|pg_ls_dir|pg_ls_logdir|pg_ls_waldir|pg_ls_tmpdir|"
+    r"pg_stat_file|pg_execute_server_program|lo_import|lo_export|lo_get|lo_put|lo_from_bytea|"
+    r"dblink|dblink_connect|dblink_exec|set_config|current_setting|pg_reload_conf|"
+    r"pg_terminate_backend|pg_cancel_backend|pg_sleep)\b",
     re.IGNORECASE,
 )
 
@@ -109,6 +120,8 @@ def _validate_select_sql(raw_sql: str) -> str:
         raise HTTPException(status_code=400, detail="Hanya query SELECT (atau WITH ... SELECT) yang diizinkan")
     if _DANGEROUS_KEYWORDS_RE.search(stripped):
         raise HTTPException(status_code=400, detail="Query hanya boleh bersifat read-only (SELECT)")
+    if _BLOCKED_PG_IDENTIFIERS_RE.search(stripped):
+        raise HTTPException(status_code=400, detail="Query mengakses fungsi atau tabel sistem yang dibatasi")
 
     # Hapus ';' paling akhir pada SQL asli jika ada
     if sql.endswith(";"):
@@ -155,7 +168,7 @@ def _short_err(exc: Exception) -> str:
     return text.splitlines()[0] if text else "Koneksi gagal"
 
 
-@router.get("/servers", dependencies=[Depends(require_auth)])
+@router.get("/servers", dependencies=[Depends(require_admin)])
 def list_integration_servers():
     """Daftar server PostgreSQL dari .env untuk menu Integrasi (tanpa password)."""
     return [
@@ -170,7 +183,7 @@ def list_integration_servers():
     ]
 
 
-@router.post("/servers/{server_id}/test-connection", dependencies=[Depends(require_auth)])
+@router.post("/servers/{server_id}/test-connection", dependencies=[Depends(require_admin)])
 def test_integration_server_connection(server_id: str):
     """Uji koneksi TCP + autentikasi PostgreSQL ke server integrasi terpilih."""
     server = _find_server(server_id)
@@ -192,7 +205,7 @@ def test_integration_server_connection(server_id: str):
         }
 
 
-@router.get("/servers/{server_id}/databases", dependencies=[Depends(require_auth)])
+@router.get("/servers/{server_id}/databases", dependencies=[Depends(require_admin)])
 def list_server_databases(server_id: str):
     """Ambil daftar database non-template pada server PostgreSQL terpilih."""
     server = _find_server(server_id)
@@ -206,7 +219,7 @@ def list_server_databases(server_id: str):
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.get("/servers/{server_id}/schemas", dependencies=[Depends(require_auth)])
+@router.get("/servers/{server_id}/schemas", dependencies=[Depends(require_admin)])
 def list_server_schemas(
     server_id: str,
     db_name: str = Query("postgres", description="Nama database tujuan"),
@@ -230,7 +243,7 @@ def list_server_schemas(
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.post("/servers/{server_id}/tables", dependencies=[Depends(require_auth)])
+@router.post("/servers/{server_id}/tables", dependencies=[Depends(require_admin)])
 def list_server_tables(server_id: str, payload: TableListRequest):
     """Daftar tabel pada db_name + schema_name (kosongkan schema_name untuk semua schema user)."""
     server = _find_server(server_id)
@@ -295,7 +308,7 @@ def list_server_tables(server_id: str, payload: TableListRequest):
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.post("/servers/{server_id}/query", dependencies=[Depends(require_auth)])
+@router.post("/servers/{server_id}/query", dependencies=[Depends(require_admin)])
 def run_server_select_query(server_id: str, payload: SelectQueryRequest):
     """Jalankan satu query SELECT read-only ke database terpilih dengan batas baris."""
     server = _find_server(server_id)
@@ -374,7 +387,8 @@ def get_laphar_traffic_sources():
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+        logger.warning("Public endpoint DB error (laphar sources): %s", _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
 
     locations_out = []
     for loc in LAPHAR_LOCATIONS:
@@ -466,7 +480,8 @@ def get_laphar_traffic(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+        logger.warning("Public endpoint DB error (laphar counting): %s", _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
 
     counts: dict[tuple[int, str], int] = {
         (int(jam), code): int(total or 0) for jam, code, total in agg_rows
@@ -734,7 +749,8 @@ def get_people_mobility_sources():
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+        logger.warning("Public endpoint DB error (people sources): %s", _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
 
     channel_names = [r[0] for r in ch_rows if r[0]]
     meta_by_name = _fetch_cctv_metadata_by_names(server, channel_names)
@@ -834,7 +850,8 @@ def get_people_mobility(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+        logger.warning("Public endpoint DB error (people counting): %s", _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
 
     # Kumpulkan agregasi awal per (jam, channel_name, gender_code)
     counts: dict[tuple[int, str, str], int] = {}

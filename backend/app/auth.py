@@ -1,4 +1,4 @@
-"""Utilitas autentikasi berbasis cookie sesi bertanda tangan HMAC-SHA256 (stdlib)."""
+"""Utilitas autentikasi 2 role (admin & operator) berbasis cookie sesi HMAC-SHA256."""
 import base64
 import hashlib
 import hmac
@@ -11,13 +11,13 @@ from fastapi import HTTPException, Request
 from app.config import settings
 
 COOKIE_NAME = "laphar_session"
+VALID_ROLES = ("admin", "operator")
 
 
 def _signing_key() -> bytes:
     if settings.AUTH_SECRET:
         return settings.AUTH_SECRET.encode("utf-8")
-    seed = f"indoviz-laphar-auth:{settings.AUTH_USERNAME}:{settings.AUTH_PASSWORD}"
-    return hashlib.sha256(seed.encode("utf-8")).digest()
+    return settings.AUTH_RUNTIME_SECRET
 
 
 def _b64e(data: bytes) -> str:
@@ -29,21 +29,35 @@ def _b64d(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + padding)
 
 
-def verify_credentials(username: str, password: str) -> bool:
-    u_ok = hmac.compare_digest(
-        (username or "").strip().encode("utf-8"),
-        settings.AUTH_USERNAME.encode("utf-8"),
-    )
-    p_ok = hmac.compare_digest(
-        (password or "").encode("utf-8"),
-        settings.AUTH_PASSWORD.encode("utf-8"),
-    )
-    return u_ok and p_ok
+def _configured_accounts() -> list[tuple[str, str, str]]:
+    """Daftar akun aktif dari .env sebagai (role, username, password). Fail-closed jika password kosong."""
+    accounts: list[tuple[str, str, str]] = []
+    if settings.AUTH_ADMIN_USERNAME and settings.AUTH_ADMIN_PASSWORD:
+        accounts.append(("admin", settings.AUTH_ADMIN_USERNAME, settings.AUTH_ADMIN_PASSWORD))
+    if settings.AUTH_OPERATOR_USERNAME and settings.AUTH_OPERATOR_PASSWORD:
+        accounts.append(
+            ("operator", settings.AUTH_OPERATOR_USERNAME, settings.AUTH_OPERATOR_PASSWORD)
+        )
+    return accounts
 
 
-def create_session_token(username: str) -> str:
+def authenticate_user(username: str, password: str) -> Optional[dict[str, str]]:
+    """Verifikasi kredensial constant-time. Mengembalikan {username, role} atau None."""
+    u_bytes = (username or "").strip().encode("utf-8")
+    p_bytes = (password or "").encode("utf-8")
+    matched: Optional[dict[str, str]] = None
+    for role, acct_user, acct_pass in _configured_accounts():
+        u_ok = hmac.compare_digest(u_bytes, acct_user.encode("utf-8"))
+        p_ok = hmac.compare_digest(p_bytes, acct_pass.encode("utf-8"))
+        if u_ok and p_ok and matched is None:
+            matched = {"username": acct_user, "role": role}
+    return matched
+
+
+def create_session_token(username: str, role: str) -> str:
     payload = {
         "u": username,
+        "r": role,
         "exp": int(time.time()) + settings.AUTH_SESSION_TTL_SECONDS,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -51,7 +65,7 @@ def create_session_token(username: str) -> str:
     return f"{_b64e(raw)}.{_b64e(sig)}"
 
 
-def verify_session_token(token: Optional[str]) -> Optional[str]:
+def verify_session_token(token: Optional[str]) -> Optional[dict[str, str]]:
     if not token or "." not in token:
         return None
     parts = token.split(".")
@@ -74,13 +88,18 @@ def verify_session_token(token: Optional[str]) -> Optional[str]:
         return None
     exp = payload.get("exp")
     user = payload.get("u")
+    role = payload.get("r")
     if not isinstance(exp, (int, float)) or exp <= time.time():
         return None
-    if not isinstance(user, str) or not hmac.compare_digest(
-        user.encode("utf-8"), settings.AUTH_USERNAME.encode("utf-8")
-    ):
+    if not isinstance(user, str) or role not in VALID_ROLES:
         return None
-    return user
+
+    for acct_role, acct_user, _ in _configured_accounts():
+        if acct_role == role and hmac.compare_digest(
+            user.encode("utf-8"), acct_user.encode("utf-8")
+        ):
+            return {"username": acct_user, "role": role}
+    return None
 
 
 def extract_token(request: Request) -> Optional[str]:
@@ -93,8 +112,15 @@ def extract_token(request: Request) -> Optional[str]:
     return None
 
 
-def require_auth(request: Request) -> str:
+def require_auth(request: Request) -> dict[str, str]:
     user = verify_session_token(extract_token(request))
     if not user:
         raise HTTPException(status_code=401, detail="Autentikasi diperlukan")
+    return user
+
+
+def require_admin(request: Request) -> dict[str, str]:
+    user = require_auth(request)
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Akses khusus administrator")
     return user

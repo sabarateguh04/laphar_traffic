@@ -394,14 +394,6 @@ for loc in mobility["locations"]:
               <strong className="text-white">bentuk hasil JSON-nya</strong>.
             </p>
           </div>
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noreferrer"
-            className="h-8 px-3 inline-flex items-center rounded border border-[#2f6fed]/60 bg-[#1a2333] text-xs font-medium text-[#dce7f7] hover:bg-[#2f6fed] hover:text-white transition-colors whitespace-nowrap"
-          >
-            Buka Swagger UI (/docs)
-          </a>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap p-2.5 rounded border border-[#2a3240] bg-[#0e1218]">

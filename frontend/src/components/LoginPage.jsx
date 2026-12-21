@@ -18,7 +18,10 @@ export default function LoginPage({ onSuccess }) {
     setError("");
     try {
       const res = await login(username.trim(), password);
-      onSuccess?.(res.username || username.trim());
+      onSuccess?.({
+        username: res.username || username.trim(),
+        role: res.role || "operator",
+      });
     } catch (err) {
       setError(err.message || "Gagal login");
     } finally {

@@ -1,5 +1,6 @@
-"""Konfigurasi aplikasi — membaca daftar server PostgreSQL dari .env."""
+"""Konfigurasi aplikasi — membaca daftar server PostgreSQL & autentikasi dari .env."""
 import os
+import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -34,10 +35,27 @@ def _load_integration_servers() -> list[dict]:
 
 class Settings:
     INTEGRATION_PG_SERVERS: list[dict] = _load_integration_servers()
-    AUTH_USERNAME: str = os.getenv("AUTH_USERNAME", "admin").strip() or "admin"
-    AUTH_PASSWORD: str = os.getenv("AUTH_PASSWORD", "djalu12!")
+
+    # Autentikasi 2 role (tanpa password hardcoded di kode — wajib diisi di .env)
+    AUTH_ADMIN_USERNAME: str = (
+        os.getenv("AUTH_ADMIN_USERNAME") or os.getenv("AUTH_USERNAME") or "admin"
+    ).strip()
+    AUTH_ADMIN_PASSWORD: str = (
+        os.getenv("AUTH_ADMIN_PASSWORD") or os.getenv("AUTH_PASSWORD") or ""
+    )
+    AUTH_OPERATOR_USERNAME: str = (os.getenv("AUTH_OPERATOR_USERNAME") or "").strip()
+    AUTH_OPERATOR_PASSWORD: str = os.getenv("AUTH_OPERATOR_PASSWORD") or ""
+
     AUTH_SECRET: str = os.getenv("AUTH_SECRET", "").strip()
+    # Fallback random per-proses bila AUTH_SECRET kosong (tidak pernah diturunkan dari password)
+    AUTH_RUNTIME_SECRET: bytes = secrets.token_bytes(32)
     AUTH_SESSION_TTL_SECONDS: int = int(os.getenv("AUTH_SESSION_TTL_SECONDS", "43200"))
+
+    ENABLE_API_DOCS: bool = os.getenv("ENABLE_API_DOCS", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
 
 settings = Settings()

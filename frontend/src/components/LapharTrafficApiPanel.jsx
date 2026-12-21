@@ -235,14 +235,6 @@ print("Database:", sources["source"]["db_name"], "CCTV:", sources["total_cctv"])
               Gunakan 2 endpoint JSON read-only di bawah ini untuk membagikan data <strong className="text-white">Laphar Traffic</strong> ke aplikasi atau pengguna lain tanpa perlu memberikan akses ke UI maupun kredensial database PostgreSQL.
             </p>
           </div>
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noreferrer"
-            className="h-8 px-3 inline-flex items-center rounded border border-[#2f6fed]/60 bg-[#1a2333] text-xs font-medium text-[#dce7f7] hover:bg-[#2f6fed] hover:text-white transition-colors whitespace-nowrap"
-          >
-            Buka Swagger UI (/docs)
-          </a>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap mb-3 p-2.5 rounded border border-[#2a3240] bg-[#0e1218]">

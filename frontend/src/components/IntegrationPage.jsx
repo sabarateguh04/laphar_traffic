@@ -12,8 +12,9 @@ import {
   testIntegrationServer,
 } from "../services/api.js";
 
-/** Halaman "Integrasi" — sub-menu Server & Query serta Laphar Traffic. */
-export default function IntegrationPage() {
+/** Halaman "Integrasi" — sub-menu Laphar Traffic, People Mobility, API, serta Server & Query (khusus admin). */
+export default function IntegrationPage({ userRole = "operator" }) {
+  const isAdmin = userRole === "admin";
   const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "people" | "people_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -41,6 +42,16 @@ export default function IntegrationPage() {
   const [sqlResult, setSqlResult] = useState(null);
 
   useEffect(() => {
+    if (!isAdmin && tab === "server") {
+      setTab("laphar");
+    }
+  }, [isAdmin, tab]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -63,10 +74,10 @@ export default function IntegrationPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
-    if (!selectedServerId) return;
+    if (!isAdmin || !selectedServerId) return;
     let cancelled = false;
     async function loadServerDatabases() {
       setLoadingMeta(true);
@@ -83,7 +94,7 @@ export default function IntegrationPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedServerId]);
+  }, [isAdmin, selectedServerId]);
 
   async function handleTest(serverId) {
     setTestingById((prev) => ({ ...prev, [serverId]: true }));
@@ -220,12 +231,14 @@ export default function IntegrationPage() {
             <button type="button" data-on={tab === "people_api"} onClick={() => setTab("people_api")}>
               People Mobility - API
             </button>
-            <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
-              Server &amp; Query
-            </button>
+            {isAdmin && (
+              <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
+                Server &amp; Query
+              </button>
+            )}
           </div>
           <span className="text-[11px] text-[#6d788a]">
-            {tab === "server"
+            {tab === "server" && isAdmin
               ? "Koneksi PostgreSQL, cek tabel, dan query SELECT"
               : tab === "laphar_api"
               ? "Dokumentasi & contoh JSON API Laphar Traffic untuk integrasi pihak lain"
@@ -242,7 +255,7 @@ export default function IntegrationPage() {
         {tab === "people" && <PeopleMobilityPanel />}
         {tab === "people_api" && <PeopleMobilityApiPanel />}
 
-        {tab === "server" && (
+        {isAdmin && tab === "server" && (
           <>
         <div className="panel p-4">
           <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
