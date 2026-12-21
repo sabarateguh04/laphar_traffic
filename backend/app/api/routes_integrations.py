@@ -331,6 +331,88 @@ def run_server_select_query(server_id: str, payload: SelectQueryRequest):
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
+def _fetch_laphar_metadata(conn) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Ambil metadata CCTV batas provinsi dan opsi jenis kendaraan."""
+    cctv_rows = conn.execute(
+        """
+        SELECT split_part(nama_cctv, ' ', 1) AS code, nama_cctv, masuk_prov, keluar_prov
+        FROM tbl_cctv
+        WHERE split_part(nama_cctv, ' ', 1) = ANY(%s)
+        """,
+        (LAPHAR_CODES,),
+    ).fetchall()
+    cctv_by_code = {
+        r[0]: {
+            "code": r[0],
+            "nama_cctv": r[1],
+            "masuk_prov": _json_cell(r[2]),
+            "keluar_prov": _json_cell(r[3]),
+        }
+        for r in cctv_rows
+    }
+
+    jenis_rows = conn.execute(
+        "SELECT DISTINCT jenis_kendaraan FROM mstr_jenis_kendaraan ORDER BY jenis_kendaraan"
+    ).fetchall()
+    jenis_options = [r[0] for r in jenis_rows if r[0]]
+    return cctv_by_code, jenis_options
+
+
+@router.get("/laphar-traffic/sources")
+def get_laphar_traffic_sources():
+    """Sumber data, relasi tabel, opsi jenis kendaraan, dan mapping 20 CCTV Laphar Traffic (ringan, tanpa agregasi per jam)."""
+    server = _find_server(LAPHAR_SERVER_ID)
+    started = time.perf_counter()
+
+    try:
+        with _connect(server, LAPHAR_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 10000")
+                cctv_by_code, jenis_options = _fetch_laphar_metadata(conn)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+
+    locations_out = []
+    for loc in LAPHAR_LOCATIONS:
+        in_info = cctv_by_code.get(loc["in_code"], {})
+        out_info = cctv_by_code.get(loc["out_code"], {})
+        locations_out.append(
+            {
+                **loc,
+                "in_nama": in_info.get("nama_cctv", loc["in_code"]),
+                "in_masuk_prov": in_info.get("masuk_prov"),
+                "in_keluar_prov": in_info.get("keluar_prov"),
+                "out_nama": out_info.get("nama_cctv", loc["out_code"]),
+                "out_masuk_prov": out_info.get("masuk_prov"),
+                "out_keluar_prov": out_info.get("keluar_prov"),
+            }
+        )
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    return {
+        "source": {
+            "server_id": server["id"],
+            "server_name": server["name"],
+            "db_name": LAPHAR_DB_NAME,
+            "tables": [
+                "summary_traffic_categories",
+                "tbl_cctv",
+                "dahua_car_type",
+                "mstr_jenis_kendaraan",
+            ],
+            "relation": "summary_traffic_categories.channel_name = tbl_cctv.nama_cctv",
+        },
+        "jenis_options": jenis_options,
+        "total_locations": len(locations_out),
+        "total_cctv": len(LAPHAR_CODES),
+        "locations": locations_out,
+        "latency_ms": latency_ms,
+    }
+
+
 @router.get("/laphar-traffic")
 def get_laphar_traffic(
     date: Optional[str] = Query(None, description="Tanggal YYYY-MM-DD (default hari ini)"),
@@ -355,23 +437,7 @@ def get_laphar_traffic(
                 conn.execute("SET LOCAL TRANSACTION READ ONLY")
                 conn.execute("SET LOCAL statement_timeout = 15000")
 
-                cctv_rows = conn.execute(
-                    """
-                    SELECT split_part(nama_cctv, ' ', 1) AS code, nama_cctv, masuk_prov, keluar_prov
-                    FROM tbl_cctv
-                    WHERE split_part(nama_cctv, ' ', 1) = ANY(%s)
-                    """,
-                    (LAPHAR_CODES,),
-                ).fetchall()
-                cctv_by_code = {
-                    r[0]: {"code": r[0], "nama_cctv": r[1], "masuk_prov": r[2], "keluar_prov": r[3]}
-                    for r in cctv_rows
-                }
-
-                jenis_rows = conn.execute(
-                    "SELECT DISTINCT jenis_kendaraan FROM mstr_jenis_kendaraan ORDER BY jenis_kendaraan"
-                ).fetchall()
-                jenis_options = [r[0] for r in jenis_rows if r[0]]
+                cctv_by_code, jenis_options = _fetch_laphar_metadata(conn)
 
                 params: list[Any] = [target_date, LAPHAR_CODES]
                 jenis_sql = ""

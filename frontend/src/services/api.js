@@ -44,3 +44,4 @@ export const getLapharTraffic = ({ date, jenisKendaraan } = {}) => {
   const qs = params.toString();
   return request(`/integrations/laphar-traffic${qs ? `?${qs}` : ""}`);
 };
+export const getLapharTrafficSources = () => request("/integrations/laphar-traffic/sources");

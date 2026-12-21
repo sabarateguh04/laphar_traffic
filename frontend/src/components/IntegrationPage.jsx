@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
 import {
   getIntegrationDatabases,
@@ -11,7 +12,7 @@ import {
 
 /** Halaman "Integrasi" — sub-menu Server & Query serta Laphar Traffic. */
 export default function IntegrationPage() {
-  const [tab, setTab] = useState("laphar"); // "laphar" | "server"
+  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -208,6 +209,9 @@ export default function IntegrationPage() {
             <button type="button" data-on={tab === "laphar"} onClick={() => setTab("laphar")}>
               Laphar Traffic
             </button>
+            <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
+              Laphar Traffic - API
+            </button>
             <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
               Server &amp; Query
             </button>
@@ -215,11 +219,14 @@ export default function IntegrationPage() {
           <span className="text-[11px] text-[#6d788a]">
             {tab === "server"
               ? "Koneksi PostgreSQL, cek tabel, dan query SELECT"
+              : tab === "laphar_api"
+              ? "Dokumentasi & contoh JSON API Laphar Traffic untuk integrasi pihak lain"
               : "Laporan Harian Traffic"}
           </span>
         </div>
 
         {tab === "laphar" && <LapharTrafficPanel />}
+        {tab === "laphar_api" && <LapharTrafficApiPanel />}
 
         {tab === "server" && (
           <>
