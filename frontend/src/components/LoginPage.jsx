@@ -33,8 +33,8 @@ export default function LoginPage({ onSuccess }) {
     <div className="h-screen w-full flex items-center justify-center bg-[#0b0e13] px-4">
       <div className="panel w-full max-w-sm p-6 flex flex-col gap-5 shadow-2xl">
         <div className="flex flex-col items-center gap-2 text-center">
-          <img src="/indoviz-logo.png" alt="INDOVIZ Video Analytics" className="h-11 w-auto" />
-          <div className="text-sm font-semibold text-[#f2f5f8]">Integrasi &amp; Laphar Traffic</div>
+          <img src="/korlantas-logo.png" alt="Korlantas Polri" className="h-14 w-auto" />
+          <div className="text-sm font-semibold text-[#f2f5f8] tracking-wide">DATA ANALITIK SMART CITY POLICING</div>
           <p className="text-xs text-[#8b97a8]">Masuk untuk mengakses dashboard dan menu server.</p>
         </div>
 
@@ -95,7 +95,7 @@ export default function LoginPage({ onSuccess }) {
         </form>
 
         <div className="pt-3 border-t border-[#232a36] text-center text-[10px] text-[#6d788a] tracking-wide">
-          INDOVIZ VIDEO ANALYTICS
+          KORLANTAS POLRI
         </div>
       </div>
     </div>

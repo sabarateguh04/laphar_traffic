@@ -92,10 +92,10 @@ export default function App() {
     <div className="h-screen flex flex-col bg-[#0b0e13] overflow-hidden">
       <header className="h-12 shrink-0 flex items-center justify-between gap-3 px-3 bg-[#10141b] border-b border-[#232a36]">
         <div className="flex items-center gap-3">
-          <img src="/indoviz-logo.png" alt="INDOVIZ Video Analytics" className="h-9 w-auto" />
+          <img src="/korlantas-logo.png" alt="Korlantas Polri" className="h-9 w-auto" />
           <div className="h-6 w-px bg-[#2a3240]" />
-          <div className="text-sm font-semibold text-[#f2f5f8] leading-tight whitespace-nowrap">
-            Integrasi &amp; Laphar Traffic
+          <div className="text-sm font-semibold text-[#f2f5f8] leading-tight whitespace-nowrap tracking-wide">
+            DATA ANALITIK SMART CITY POLICING
           </div>
         </div>
         <div className="flex items-center gap-3 text-xs">
@@ -134,7 +134,7 @@ export default function App() {
           <span className={`w-1.5 h-1.5 rounded-full ${backendOk ? "bg-emerald-400" : "bg-red-400"}`} />
           {backendOk ? "Backend terhubung" : "Backend terputus"}
         </span>
-        <span className="ml-auto tracking-wide">INDOVIZ</span>
+        <span className="ml-auto tracking-wide">KORLANTAS POLRI — SMART CITY POLICING</span>
       </footer>
     </div>
   );
