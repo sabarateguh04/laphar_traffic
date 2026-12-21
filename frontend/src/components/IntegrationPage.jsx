@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
+import PeopleMobilityApiPanel from "./PeopleMobilityApiPanel.jsx";
+import PeopleMobilityPanel from "./PeopleMobilityPanel.jsx";
 import {
   getIntegrationDatabases,
   getIntegrationSchemas,
@@ -12,7 +14,7 @@ import {
 
 /** Halaman "Integrasi" — sub-menu Server & Query serta Laphar Traffic. */
 export default function IntegrationPage() {
-  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "server"
+  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "people" | "people_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -205,12 +207,18 @@ export default function IntegrationPage() {
     <div className="flex-1 overflow-y-auto p-2">
       <div className="flex flex-col gap-2">
         <div className="panel px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
-          <div className="seg">
+          <div className="seg flex-wrap">
             <button type="button" data-on={tab === "laphar"} onClick={() => setTab("laphar")}>
               Laphar Traffic
             </button>
             <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
               Laphar Traffic - API
+            </button>
+            <button type="button" data-on={tab === "people"} onClick={() => setTab("people")}>
+              People Mobility
+            </button>
+            <button type="button" data-on={tab === "people_api"} onClick={() => setTab("people_api")}>
+              People Mobility - API
             </button>
             <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
               Server &amp; Query
@@ -221,12 +229,18 @@ export default function IntegrationPage() {
               ? "Koneksi PostgreSQL, cek tabel, dan query SELECT"
               : tab === "laphar_api"
               ? "Dokumentasi & contoh JSON API Laphar Traffic untuk integrasi pihak lain"
+              : tab === "people"
+              ? "Counting People Mobility per jam & gender (summary_human_body)"
+              : tab === "people_api"
+              ? "Dokumentasi & contoh JSON API People Mobility untuk integrasi pihak lain"
               : "Laporan Harian Traffic"}
           </span>
         </div>
 
         {tab === "laphar" && <LapharTrafficPanel />}
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
+        {tab === "people" && <PeopleMobilityPanel />}
+        {tab === "people_api" && <PeopleMobilityApiPanel />}
 
         {tab === "server" && (
           <>

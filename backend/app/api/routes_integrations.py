@@ -529,3 +529,429 @@ def get_laphar_traffic(
         },
         "latency_ms": latency_ms,
     }
+
+
+# ---------------------------------------------------------------------------
+# People Mobility (summary_human_body di sm_integration + metadata tbl_cctv)
+# ---------------------------------------------------------------------------
+
+PEOPLE_DB_NAME = "sm_integration"
+PEOPLE_TABLE_NAME = "summary_human_body"
+PEOPLE_GENDER_MAP: dict[str, str] = {
+    "1": "Pria",
+    "2": "Wanita",
+    "0": "Tidak Teridentifikasi",
+}
+PEOPLE_GENDER_OPTIONS: list[dict[str, str]] = [
+    {"code": "1", "label": "Pria"},
+    {"code": "2", "label": "Wanita"},
+    {"code": "0", "label": "Tidak Teridentifikasi"},
+]
+# Cache batas rowid untuk tanggal historis yang sudah selesai (< hari ini)
+_HUMAN_BODY_ROWID_CACHE: dict[datetime.date, tuple[int, int]] = {}
+
+
+def _normalize_gender_filter(raw: Optional[str]) -> Optional[str]:
+    val = (raw or "").strip().lower()
+    if not val:
+        return None
+    if val in ("1", "pria"):
+        return "1"
+    if val in ("2", "wanita"):
+        return "2"
+    if val in ("0", "tidak teridentifikasi", "tidak_teridentifikasi"):
+        return "0"
+    raise HTTPException(
+        status_code=400,
+        detail="Parameter gender harus '1' (Pria), '2' (Wanita), atau '0' (Tidak Teridentifikasi)",
+    )
+
+
+def _find_human_body_rowid_bounds(conn, target_date: datetime.date) -> tuple[Optional[int], Optional[int]]:
+    """Binary search batas rowid untuk target_date pada tabel summary_human_body (hanya ber-index rowid)."""
+    today = datetime.date.today()
+    if target_date < today and target_date in _HUMAN_BODY_ROWID_CACHE:
+        return _HUMAN_BODY_ROWID_CACHE[target_date]
+
+    bounds = conn.execute("SELECT MIN(rowid), MAX(rowid) FROM summary_human_body").fetchone()
+    if not bounds or bounds[0] is None or bounds[1] is None:
+        return None, None
+    lo, hi = int(bounds[0]), int(bounds[1])
+
+    def first_row_at_or_after(rid: int):
+        return conn.execute(
+            "SELECT rowid, ctddate FROM summary_human_body WHERE rowid >= %s ORDER BY rowid ASC LIMIT 1",
+            (rid,),
+        ).fetchone()
+
+    # Lower bound: rowid pertama dengan ctddate >= target_date
+    l, r = lo, hi
+    start_id: Optional[int] = None
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < target_date:
+            l = max(mid + 1, rid + 1)
+        else:
+            start_id = rid
+            r = mid - 1
+
+    if start_id is None:
+        return None, None
+
+    # Upper bound: rowid terakhir sebelum ctddate >= target_date + 1 hari
+    next_day = target_date + datetime.timedelta(days=1)
+    l, r = start_id, hi
+    end_id = hi
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < next_day:
+            l = max(mid + 1, rid + 1)
+        else:
+            end_id = rid - 1
+            r = mid - 1
+
+    if end_id < start_id:
+        return None, None
+
+    if target_date < today:
+        _HUMAN_BODY_ROWID_CACHE[target_date] = (start_id, end_id)
+    return start_id, end_id
+
+
+def _fetch_cctv_metadata_by_names(server: dict, channel_names: list[str]) -> dict[str, dict[str, Any]]:
+    """Ambil metadata kategori/instansi/lokasi CCTV dari sm_master_data.tbl_cctv."""
+    if not channel_names:
+        return {}
+    codes = sorted({name.split(" ", 1)[0] for name in channel_names if name})
+    try:
+        with _connect(server, LAPHAR_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 10000")
+                meta_rows = conn.execute(
+                    """
+                    SELECT
+                        c.nama_cctv,
+                        split_part(c.nama_cctv, ' ', 1) AS code,
+                        m.category,
+                        c.instansi,
+                        c.kecamatan,
+                        c.kota,
+                        c.nama_objek_vital
+                    FROM tbl_cctv c
+                    LEFT JOIN mstr_cctv_category m ON m.rowid = c.cctv_category_id
+                    WHERE c.nama_cctv = ANY(%s)
+                       OR split_part(c.nama_cctv, ' ', 1) = ANY(%s)
+                    """,
+                    (channel_names, codes),
+                ).fetchall()
+    except Exception:
+        return {}
+
+    by_exact: dict[str, dict[str, Any]] = {}
+    by_code: dict[str, dict[str, Any]] = {}
+    for nama_cctv, code, category, instansi, kecamatan, kota, objek_vital in meta_rows:
+        item = {
+            "category": category or None,
+            "instansi": instansi or None,
+            "kecamatan": kecamatan or None,
+            "kota": kota or None,
+            "nama_objek_vital": objek_vital or None,
+        }
+        if nama_cctv and nama_cctv not in by_exact:
+            by_exact[nama_cctv] = item
+        if code and code not in by_code:
+            by_code[code] = item
+
+    out: dict[str, dict[str, Any]] = {}
+    for ch in channel_names:
+        code = ch.split(" ", 1)[0] if ch else ""
+        if ch in by_exact:
+            out[ch] = by_exact[ch]
+        elif code in by_code:
+            out[ch] = by_code[code]
+    return out
+
+
+def _build_people_location(channel_name: str, meta: dict[str, Any], used_keys: set[str]) -> dict[str, Any]:
+    parts = channel_name.split(" ", 1)
+    code = parts[0].strip() if parts else channel_name
+    label = parts[1].strip() if len(parts) > 1 and parts[1].strip() else channel_name
+
+    base_key = re.sub(r"[^a-z0-9]+", "_", code.lower()).strip("_") or "cctv"
+    key = base_key
+    suffix = 2
+    while key in used_keys:
+        key = f"{base_key}_{suffix}"
+        suffix += 1
+    used_keys.add(key)
+
+    return {
+        "key": key,
+        "code": code,
+        "label": label,
+        "channel_name": channel_name,
+        "category": meta.get("category"),
+        "instansi": meta.get("instansi"),
+        "kecamatan": meta.get("kecamatan"),
+        "kota": meta.get("kota"),
+        "nama_objek_vital": meta.get("nama_objek_vital"),
+    }
+
+
+@router.get("/people-mobility/sources")
+def get_people_mobility_sources():
+    """Sumber data, mapping gender, dan daftar CCTV aktif People Mobility (summary_human_body)."""
+    server = _find_server(LAPHAR_SERVER_ID)
+    started = time.perf_counter()
+
+    try:
+        with _connect(server, PEOPLE_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 15000")
+                ch_rows = conn.execute(
+                    """
+                    SELECT DISTINCT channel_name
+                    FROM (
+                        SELECT channel_name
+                        FROM summary_human_body
+                        ORDER BY rowid DESC
+                        LIMIT 400000
+                    ) t
+                    WHERE channel_name IS NOT NULL
+                    ORDER BY channel_name
+                    """
+                ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+
+    channel_names = [r[0] for r in ch_rows if r[0]]
+    meta_by_name = _fetch_cctv_metadata_by_names(server, channel_names)
+
+    used_keys: set[str] = set()
+    locations = [
+        _build_people_location(ch, meta_by_name.get(ch, {}), used_keys)
+        for ch in channel_names
+    ]
+    category_options = sorted({loc["category"] for loc in locations if loc.get("category")})
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    return {
+        "source": {
+            "server_id": server["id"],
+            "server_name": server["name"],
+            "db_name": PEOPLE_DB_NAME,
+            "master_db_name": LAPHAR_DB_NAME,
+            "tables": [
+                PEOPLE_TABLE_NAME,
+                "tbl_cctv",
+                "mstr_cctv_category",
+            ],
+            "relation": "summary_human_body.channel_name = tbl_cctv.nama_cctv",
+        },
+        "gender_mapping": PEOPLE_GENDER_MAP,
+        "gender_options": PEOPLE_GENDER_OPTIONS,
+        "category_options": category_options,
+        "total_cctv": len(locations),
+        "locations": locations,
+        "latency_ms": latency_ms,
+    }
+
+
+@router.get("/people-mobility")
+def get_people_mobility(
+    date: Optional[str] = Query(None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+    gender: Optional[str] = Query(
+        None,
+        description="Filter gender: '1' (Pria), '2' (Wanita), atau '0' (Tidak Teridentifikasi)",
+    ),
+    category: Optional[str] = Query(
+        None,
+        description="Filter kategori CCTV dari mstr_cctv_category (mis. OBJEK VITAL, DALAM KOTA, BATAS KOTA)",
+    ),
+    cctv: Optional[str] = Query(
+        None,
+        description="Filter nama/kode CCTV (partial match case-insensitive, bisa dipisah koma, mis. MALIOBORO atau CTV051,CTV144)",
+    ),
+):
+    """Counting People Mobility per jam & per CCTV dari SM Jogja -> sm_integration.summary_human_body."""
+    server = _find_server(LAPHAR_SERVER_ID)
+    if date:
+        try:
+            target_date = datetime.date.fromisoformat(date.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format tanggal harus YYYY-MM-DD") from exc
+    else:
+        target_date = datetime.date.today()
+
+    gender_filter = _normalize_gender_filter(gender)
+    category_filter = (category or "").strip() or None
+    cctv_filter = (cctv or "").strip() or None
+    started = time.perf_counter()
+
+    try:
+        with _connect(server, PEOPLE_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 15000")
+
+                start_id, end_id = _find_human_body_rowid_bounds(conn, target_date)
+                agg_rows = []
+                if start_id is not None and end_id is not None:
+                    pad = 30000
+                    params: list[Any] = [max(0, start_id - pad), end_id + pad, target_date]
+                    gender_sql = ""
+                    if gender_filter is not None:
+                        gender_sql = " AND gender = %s"
+                        params.append(gender_filter)
+
+                    agg_rows = conn.execute(
+                        f"""
+                        SELECT
+                            EXTRACT(HOUR FROM ctdtime)::int AS jam_ke,
+                            channel_name,
+                            COALESCE(gender, '0') AS gender,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM summary_human_body
+                        WHERE rowid BETWEEN %s AND %s
+                          AND ctddate = %s
+                          {gender_sql}
+                        GROUP BY jam_ke, channel_name, COALESCE(gender, '0')
+                        """,
+                        params,
+                    ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
+
+    # Kumpulkan agregasi awal per (jam, channel_name, gender_code)
+    counts: dict[tuple[int, str, str], int] = {}
+    channel_totals: dict[str, int] = {}
+    for jam, ch, g_code, total in agg_rows:
+        if not ch:
+            continue
+        g_norm = str(g_code).strip()
+        if g_norm not in PEOPLE_GENDER_MAP:
+            g_norm = "0"
+        t_int = int(total or 0)
+        key = (int(jam), ch, g_norm)
+        counts[key] = counts.get(key, 0) + t_int
+        channel_totals[ch] = channel_totals.get(ch, 0) + t_int
+
+    all_channels = sorted(channel_totals.keys())
+    meta_by_name = _fetch_cctv_metadata_by_names(server, all_channels)
+
+    used_keys: set[str] = set()
+    all_locations = [
+        _build_people_location(ch, meta_by_name.get(ch, {}), used_keys)
+        for ch in all_channels
+    ]
+    category_options = sorted({loc["category"] for loc in all_locations if loc.get("category")})
+
+    if category_filter:
+        cat_lower = category_filter.lower()
+        locations = [
+            loc for loc in all_locations if (loc.get("category") or "").lower() == cat_lower
+        ]
+    else:
+        locations = all_locations
+
+    if cctv_filter:
+        terms = [t.strip().lower() for t in cctv_filter.split(",") if t.strip()]
+        if terms:
+            locations = [
+                loc
+                for loc in locations
+                if any(term in (loc.get("channel_name") or "").lower() for term in terms)
+            ]
+
+    # Urutkan kolom berdasarkan total tertinggi lalu kode CCTV
+    locations.sort(key=lambda loc: (-channel_totals.get(loc["channel_name"], 0), loc["code"]))
+
+    rows: list[dict[str, Any]] = []
+    totals_by_loc = {
+        loc["key"]: {"pria": 0, "wanita": 0, "tidak_teridentifikasi": 0, "total": 0}
+        for loc in locations
+    }
+    grand_pria = 0
+    grand_wanita = 0
+    grand_unknown = 0
+
+    for hour in range(24):
+        jam_label = f"{hour:02d}.00-{hour + 1:02d}.00"
+        values: dict[str, dict[str, int]] = {}
+        row_pria = 0
+        row_wanita = 0
+        row_unknown = 0
+
+        for loc in locations:
+            ch = loc["channel_name"]
+            p = counts.get((hour, ch, "1"), 0)
+            w = counts.get((hour, ch, "2"), 0)
+            u = counts.get((hour, ch, "0"), 0)
+            tot = p + w + u
+            values[loc["key"]] = {
+                "pria": p,
+                "wanita": w,
+                "tidak_teridentifikasi": u,
+                "total": tot,
+            }
+            row_pria += p
+            row_wanita += w
+            row_unknown += u
+            totals_by_loc[loc["key"]]["pria"] += p
+            totals_by_loc[loc["key"]]["wanita"] += w
+            totals_by_loc[loc["key"]]["tidak_teridentifikasi"] += u
+            totals_by_loc[loc["key"]]["total"] += tot
+
+        grand_pria += row_pria
+        grand_wanita += row_wanita
+        grand_unknown += row_unknown
+        rows.append(
+            {
+                "hour": hour,
+                "jam": jam_label,
+                "values": values,
+                "jumlah_pria": row_pria,
+                "jumlah_wanita": row_wanita,
+                "jumlah_tidak_teridentifikasi": row_unknown,
+                "jumlah_total": row_pria + row_wanita + row_unknown,
+            }
+        )
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    return {
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": PEOPLE_DB_NAME,
+        "table_name": PEOPLE_TABLE_NAME,
+        "date": target_date.isoformat(),
+        "gender": gender_filter,
+        "gender_label": PEOPLE_GENDER_MAP.get(gender_filter) if gender_filter is not None else None,
+        "gender_options": PEOPLE_GENDER_OPTIONS,
+        "category": category_filter,
+        "category_options": category_options,
+        "cctv": cctv_filter,
+        "locations": locations,
+        "rows": rows,
+        "totals": {
+            "by_location": totals_by_loc,
+            "jumlah_pria": grand_pria,
+            "jumlah_wanita": grand_wanita,
+            "jumlah_tidak_teridentifikasi": grand_unknown,
+            "jumlah_total": grand_pria + grand_wanita + grand_unknown,
+        },
+        "latency_ms": latency_ms,
+    }

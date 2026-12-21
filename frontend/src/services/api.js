@@ -58,3 +58,15 @@ export const getLapharTraffic = ({ date, jenisKendaraan } = {}) => {
   return request(`/integrations/laphar-traffic${qs ? `?${qs}` : ""}`);
 };
 export const getLapharTrafficSources = () => request("/integrations/laphar-traffic/sources");
+
+// ---- People Mobility (summary_human_body) ----
+export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  if (gender !== undefined && gender !== null && gender !== "") params.set("gender", gender);
+  if (category) params.set("category", category);
+  if (cctv) params.set("cctv", cctv);
+  const qs = params.toString();
+  return request(`/integrations/people-mobility${qs ? `?${qs}` : ""}`);
+};
+export const getPeopleMobilitySources = () => request("/integrations/people-mobility/sources");
