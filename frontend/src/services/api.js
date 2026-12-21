@@ -1,0 +1,46 @@
+const BASE_URL = "/api";
+
+async function request(path, options = {}) {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `Request gagal: ${res.status}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+export const getHealth = () => request("/health");
+
+// ---- Integrasi & Laphar Traffic ----
+export const getIntegrationServers = () => request("/integrations/servers");
+export const testIntegrationServer = (serverId) =>
+  request(`/integrations/servers/${encodeURIComponent(serverId)}/test-connection`, {
+    method: "POST",
+  });
+export const getIntegrationDatabases = (serverId) =>
+  request(`/integrations/servers/${encodeURIComponent(serverId)}/databases`);
+export const getIntegrationSchemas = (serverId, dbName = "postgres") => {
+  const params = new URLSearchParams({ db_name: dbName || "postgres" });
+  return request(`/integrations/servers/${encodeURIComponent(serverId)}/schemas?${params.toString()}`);
+};
+export const getIntegrationTables = (serverId, { dbName = "postgres", schemaName = "public" } = {}) =>
+  request(`/integrations/servers/${encodeURIComponent(serverId)}/tables`, {
+    method: "POST",
+    body: JSON.stringify({ db_name: dbName || "postgres", schema_name: schemaName }),
+  });
+export const runIntegrationSelect = (serverId, { dbName = "postgres", sql, limit = 100 } = {}) =>
+  request(`/integrations/servers/${encodeURIComponent(serverId)}/query`, {
+    method: "POST",
+    body: JSON.stringify({ db_name: dbName || "postgres", sql, limit }),
+  });
+export const getLapharTraffic = ({ date, jenisKendaraan } = {}) => {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
+  const qs = params.toString();
+  return request(`/integrations/laphar-traffic${qs ? `?${qs}` : ""}`);
+};
