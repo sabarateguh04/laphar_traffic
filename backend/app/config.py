@@ -34,6 +34,10 @@ def _load_integration_servers() -> list[dict]:
 
 class Settings:
     INTEGRATION_PG_SERVERS: list[dict] = _load_integration_servers()
+    AUTH_USERNAME: str = os.getenv("AUTH_USERNAME", "admin").strip() or "admin"
+    AUTH_PASSWORD: str = os.getenv("AUTH_PASSWORD", "djalu12!")
+    AUTH_SECRET: str = os.getenv("AUTH_SECRET", "").strip()
+    AUTH_SESSION_TTL_SECONDS: int = int(os.getenv("AUTH_SESSION_TTL_SECONDS", "43200"))
 
 
 settings = Settings()

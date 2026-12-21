@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api import routes_integrations
+from app.api import routes_auth, routes_integrations
 
 app = FastAPI(title="Laphar Traffic - IndoVIZ")
 
@@ -17,6 +17,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(routes_auth.router)
 app.include_router(routes_integrations.router)
 
 

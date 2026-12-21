@@ -8,9 +8,10 @@ import uuid
 from typing import Any, Optional
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.auth import require_auth
 from app.config import settings
 
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
@@ -154,7 +155,7 @@ def _short_err(exc: Exception) -> str:
     return text.splitlines()[0] if text else "Koneksi gagal"
 
 
-@router.get("/servers")
+@router.get("/servers", dependencies=[Depends(require_auth)])
 def list_integration_servers():
     """Daftar server PostgreSQL dari .env untuk menu Integrasi (tanpa password)."""
     return [
@@ -169,7 +170,7 @@ def list_integration_servers():
     ]
 
 
-@router.post("/servers/{server_id}/test-connection")
+@router.post("/servers/{server_id}/test-connection", dependencies=[Depends(require_auth)])
 def test_integration_server_connection(server_id: str):
     """Uji koneksi TCP + autentikasi PostgreSQL ke server integrasi terpilih."""
     server = _find_server(server_id)
@@ -191,7 +192,7 @@ def test_integration_server_connection(server_id: str):
         }
 
 
-@router.get("/servers/{server_id}/databases")
+@router.get("/servers/{server_id}/databases", dependencies=[Depends(require_auth)])
 def list_server_databases(server_id: str):
     """Ambil daftar database non-template pada server PostgreSQL terpilih."""
     server = _find_server(server_id)
@@ -205,7 +206,7 @@ def list_server_databases(server_id: str):
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.get("/servers/{server_id}/schemas")
+@router.get("/servers/{server_id}/schemas", dependencies=[Depends(require_auth)])
 def list_server_schemas(
     server_id: str,
     db_name: str = Query("postgres", description="Nama database tujuan"),
@@ -229,7 +230,7 @@ def list_server_schemas(
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.post("/servers/{server_id}/tables")
+@router.post("/servers/{server_id}/tables", dependencies=[Depends(require_auth)])
 def list_server_tables(server_id: str, payload: TableListRequest):
     """Daftar tabel pada db_name + schema_name (kosongkan schema_name untuk semua schema user)."""
     server = _find_server(server_id)
@@ -294,7 +295,7 @@ def list_server_tables(server_id: str, payload: TableListRequest):
         raise HTTPException(status_code=400, detail=_short_err(exc)) from exc
 
 
-@router.post("/servers/{server_id}/query")
+@router.post("/servers/{server_id}/query", dependencies=[Depends(require_auth)])
 def run_server_select_query(server_id: str, payload: SelectQueryRequest):
     """Jalankan satu query SELECT read-only ke database terpilih dengan batas baris."""
     server = _find_server(server_id)

@@ -2,10 +2,14 @@ const BASE_URL = "/api";
 
 async function request(path, options = {}) {
   const res = await fetch(`${BASE_URL}${path}`, {
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     ...options,
   });
   if (!res.ok) {
+    if (res.status === 401 && path !== "/auth/login") {
+      window.dispatchEvent(new Event("auth:unauthorized"));
+    }
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail || `Request gagal: ${res.status}`);
   }
@@ -14,6 +18,15 @@ async function request(path, options = {}) {
 }
 
 export const getHealth = () => request("/health");
+
+// ---- Auth ----
+export const getAuthMe = () => request("/auth/me");
+export const login = (username, password) =>
+  request("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+export const logout = () => request("/auth/logout", { method: "POST" });
 
 // ---- Integrasi & Laphar Traffic ----
 export const getIntegrationServers = () => request("/integrations/servers");

@@ -1,14 +1,42 @@
 import { useEffect, useState } from "react";
 import IntegrationPage from "./components/IntegrationPage.jsx";
-import { getHealth } from "./services/api.js";
+import LoginPage from "./components/LoginPage.jsx";
+import { getAuthMe, getHealth, logout } from "./services/api.js";
 
 export default function App() {
   const [now, setNow] = useState(new Date());
   const [backendOk, setBackendOk] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authUser, setAuthUser] = useState(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(clock);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function checkAuth() {
+      try {
+        const res = await getAuthMe();
+        if (active) setAuthUser(res?.authenticated ? res.username : null);
+      } catch {
+        if (active) setAuthUser(null);
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    }
+    checkAuth();
+
+    function handleUnauthorized() {
+      setAuthUser(null);
+    }
+    window.addEventListener("auth:unauthorized", handleUnauthorized);
+    return () => {
+      active = false;
+      window.removeEventListener("auth:unauthorized", handleUnauthorized);
+    };
   }, []);
 
   useEffect(() => {
@@ -29,6 +57,30 @@ export default function App() {
     };
   }, []);
 
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      // tetap hapus state lokal meski request logout gagal
+    } finally {
+      setAuthUser(null);
+      setLoggingOut(false);
+    }
+  }
+
+  if (authLoading) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-[#0b0e13] text-xs text-[#8b97a8]">
+        Memeriksa sesi...
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <LoginPage onSuccess={(u) => setAuthUser(u)} />;
+  }
+
   const jam = now.toLocaleTimeString("id-ID", { hour12: false });
 
   return (
@@ -41,9 +93,21 @@ export default function App() {
             Integrasi &amp; Laphar Traffic
           </div>
         </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className={`w-1.5 h-1.5 rounded-full ${backendOk ? "bg-emerald-400" : "bg-red-400"}`} />
-          <span className="font-mono text-[#c5d0dc]">{jam}</span>
+        <div className="flex items-center gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span className={`w-1.5 h-1.5 rounded-full ${backendOk ? "bg-emerald-400" : "bg-red-400"}`} />
+            <span className="font-mono text-[#c5d0dc]">{jam}</span>
+          </div>
+          <div className="h-4 w-px bg-[#2a3240]" />
+          <span className="font-mono text-[#8b97a8] hidden sm:inline">{authUser}</span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs font-medium text-[#d7dee8] hover:border-red-500/60 hover:bg-red-500/15 hover:text-red-200 transition-colors disabled:opacity-50"
+          >
+            {loggingOut ? "Keluar..." : "Logout"}
+          </button>
         </div>
       </header>
 
