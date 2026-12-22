@@ -9,6 +9,7 @@ import re
 import shutil
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Optional
 
 import psycopg
@@ -1025,6 +1026,50 @@ def _decode_text(val: Any) -> Optional[str]:
     return str(val)
 
 
+def _norm_cctv_name(name: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip()).upper()
+
+
+def _canon_cctv_name(name: Optional[str]) -> str:
+    norm = _norm_cctv_name(name)
+    return re.sub(r"\b(CTV|CTE)0*(\d+)\b", lambda m: f"{m.group(1)}{int(m.group(2))}", norm)
+
+
+def _load_rtsp_public_maps() -> tuple[dict[str, str], dict[str, str]]:
+    data_path = Path(__file__).resolve().parent.parent / "data" / "rtsp_public_map.json"
+    if not data_path.is_file():
+        return {}, {}
+    try:
+        raw = json.loads(data_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Gagal membaca rtsp_public_map.json: %s", exc)
+        return {}, {}
+    exact: dict[str, str] = {}
+    canon: dict[str, str] = {}
+    for k, url in raw.items():
+        if not isinstance(k, str) or not isinstance(url, str) or not url.strip():
+            continue
+        nk = _norm_cctv_name(k)
+        ck = _canon_cctv_name(k)
+        exact[nk] = url.strip()
+        if ck not in canon:
+            canon[ck] = url.strip()
+    return exact, canon
+
+
+_RTSP_PUBLIC_EXACT, _RTSP_PUBLIC_CANON = _load_rtsp_public_maps()
+
+
+def _lookup_rtsp_public(nama_cctv: Optional[str]) -> Optional[str]:
+    if not nama_cctv:
+        return None
+    nk = _norm_cctv_name(nama_cctv)
+    if nk in _RTSP_PUBLIC_EXACT:
+        return _RTSP_PUBLIC_EXACT[nk]
+    ck = _canon_cctv_name(nama_cctv)
+    return _RTSP_PUBLIC_CANON.get(ck)
+
+
 SM_WILAYAH_MAP: dict[str, str] = {
     "sc-solo": "sm_solo",
     "sc-bali": "sm_bali",
@@ -1089,6 +1134,7 @@ def _fetch_sm_analitik_server(
                 raw_rows = conn.execute(SM_ANALITIK_SQL).fetchall()
         rows: list[dict[str, Any]] = []
         for r in raw_rows:
+            nama_cctv_val = _decode_text(r[4])
             rows.append(
                 {
                     "wilayah": wilayah_code,
@@ -1098,11 +1144,12 @@ def _fetch_sm_analitik_server(
                     "polres": _decode_text(r[1]),
                     "provinsi": _decode_text(r[2]),
                     "kota": _decode_text(r[3]),
-                    "nama_cctv": _decode_text(r[4]),
+                    "nama_cctv": nama_cctv_val,
                     "lat": _decode_text(r[5]),
                     "lng": _decode_text(r[6]),
                     "status": _decode_text(r[7]),
                     "rtsp_cctv": _decode_text(r[8]),
+                    "rtsp_cctv_public": _lookup_rtsp_public(nama_cctv_val),
                     "hls_cctv": _decode_text(r[9]),
                     "instansi": _decode_text(r[10]),
                     "channel_id": _decode_text(r[11]),
@@ -1359,6 +1406,7 @@ def _fetch_single_cctv_info(server: dict, wilayah_code: str, nama_cctv: str) -> 
             r = conn.execute(sql, (nama_cctv,)).fetchone()
             if not r:
                 return None
+            nama_cctv_val = _decode_text(r[4])
             return {
                 "wilayah": wilayah_code,
                 "source_id": server["id"],
@@ -1367,16 +1415,18 @@ def _fetch_single_cctv_info(server: dict, wilayah_code: str, nama_cctv: str) -> 
                 "polres": _decode_text(r[1]),
                 "provinsi": _decode_text(r[2]),
                 "kota": _decode_text(r[3]),
-                "nama_cctv": _decode_text(r[4]),
+                "nama_cctv": nama_cctv_val,
                 "lat": _decode_text(r[5]),
                 "lng": _decode_text(r[6]),
                 "status": _decode_text(r[7]),
                 "rtsp_cctv": _decode_text(r[8]),
+                "rtsp_cctv_public": _lookup_rtsp_public(nama_cctv_val),
                 "hls_cctv": _decode_text(r[9]),
                 "instansi": _decode_text(r[10]),
                 "channel_id": _decode_text(r[11]),
                 "jenis_cctv": _decode_text(r[12]),
                 "keterangan_cctv": _decode_text(r[13]),
+                "category": _decode_text(r[14]) if len(r) > 14 else None,
             }
     except Exception:
         return None

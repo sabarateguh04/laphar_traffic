@@ -76,6 +76,7 @@ export default function SmAnalitikPanel() {
           r.status,
           r.keterangan_cctv,
           r.rtsp_cctv,
+          r.rtsp_cctv_public,
           r.hls_cctv,
         ]
           .filter(Boolean)
@@ -124,6 +125,7 @@ export default function SmAnalitikPanel() {
       "lng",
       "status",
       "rtsp_cctv",
+      "rtsp_cctv_public",
       "hls_cctv",
       "instansi",
       "channel_id",
@@ -144,6 +146,7 @@ export default function SmAnalitikPanel() {
           r.lng,
           r.status,
           r.rtsp_cctv,
+          r.rtsp_cctv_public,
           r.hls_cctv,
           r.instansi,
           r.channel_id,
@@ -347,6 +350,7 @@ export default function SmAnalitikPanel() {
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">Lng</th>
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">Status</th>
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">RTSP CCTV</th>
+                    <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">RTSP CCTV Public</th>
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">HLS CCTV</th>
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">Instansi</th>
                     <th className="px-2.5 py-2 font-medium border-b border-[#232a36] whitespace-nowrap">Channel ID</th>
@@ -409,6 +413,12 @@ export default function SmAnalitikPanel() {
                           title={row.rtsp_cctv || ""}
                         >
                           {row.rtsp_cctv || <span className="text-[#6d788a]">-</span>}
+                        </td>
+                        <td
+                          className="px-2.5 py-1.5 font-mono text-emerald-300 max-w-[240px] truncate"
+                          title={row.rtsp_cctv_public || ""}
+                        >
+                          {row.rtsp_cctv_public || <span className="text-[#6d788a]">-</span>}
                         </td>
                         <td
                           className="px-2.5 py-1.5 font-mono text-[#9fb0c7] max-w-[240px] truncate"
