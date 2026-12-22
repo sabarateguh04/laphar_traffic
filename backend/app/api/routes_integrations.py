@@ -1,4 +1,5 @@
 """Endpoint menu Integrasi — daftar server PostgreSQL dari .env, test koneksi, query testing, dan laphar traffic."""
+import concurrent.futures
 import datetime
 import decimal
 import json
@@ -972,3 +973,657 @@ def get_people_mobility(
         },
         "latency_ms": latency_ms,
     }
+
+
+SM_ANALITIK_DB_NAME = "sm_master_data"
+SM_ANALITIK_SQL = """
+SELECT
+    p.polda,
+    pr.polres,
+    prov.prov_name AS provinsi,
+    k.city_name AS kota,
+    c.nama_cctv,
+    c.lat,
+    c.lng,
+    c.status,
+    c.rtsp_cctv,
+    c.hls_cctv,
+    c.instansi,
+    c.channel_id,
+    c.jenis_cctv,
+    CASE
+        WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'N' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'N' THEN 'MASUK'
+        WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'N' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'Y' THEN 'KELUAR'
+        WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'Y' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'Y' THEN 'KELUAR'
+        WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'Y' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'N' THEN 'MASUK'
+        ELSE NULL
+    END AS keterangan_cctv
+FROM public.tbl_cctv c
+LEFT JOIN public.tbl_polda p
+    ON TRIM(CAST(p.polda_id AS TEXT)) = TRIM(CAST(c.polda_id AS TEXT))
+LEFT JOIN public.tbl_polres pr
+    ON TRIM(CAST(pr.polres_id AS TEXT)) = TRIM(CAST(c.polres_id AS TEXT))
+LEFT JOIN public.tbl_provinsi prov
+    ON prov.prov_id = COALESCE(pr.prov_id, p.prov_id)
+LEFT JOIN public.tbl_kota k
+    ON k.city_id = pr.kota_id
+ORDER BY c.rowid
+"""
+
+
+def _decode_text(val: Any) -> Optional[str]:
+    if val is None:
+        return None
+    if isinstance(val, (bytes, bytearray, memoryview)):
+        return bytes(val).decode("utf-8", errors="replace")
+    return str(val)
+
+
+SM_WILAYAH_MAP: dict[str, str] = {
+    "sc-solo": "sm_solo",
+    "sc-bali": "sm_bali",
+    "sc-medan": "sm_medan",
+    "sc-jogja": "sm_jogja",
+    "sc-bandung": "sm_bandung",
+}
+SM_SERVER_TO_WILAYAH: dict[str, str] = {v: k for k, v in SM_WILAYAH_MAP.items()}
+VALID_WILAYAH_OPTIONS = ["all", "sc-solo", "sc-bali", "sc-medan", "sc-jogja", "sc-bandung"]
+VALID_STATUS_CCTV_OPTIONS = ["all", "hidup", "mati"]
+
+
+def _resolve_wilayah_servers(raw_wilayah: Optional[str]) -> tuple[str, list[dict]]:
+    sm_by_id = {s["id"]: s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")}
+    val = (raw_wilayah or "all").strip().lower()
+    if not val or val == "all":
+        return "all", list(sm_by_id.values())
+
+    requested_tokens = [t.strip().lower() for t in val.split(",") if t.strip()]
+    if "all" in requested_tokens:
+        return "all", list(sm_by_id.values())
+
+    selected: list[dict] = []
+    seen_ids: set[str] = set()
+    normalized_labels: list[str] = []
+    for token in requested_tokens:
+        server_id = SM_WILAYAH_MAP.get(token)
+        if not server_id:
+            # Terima juga alias sm-solo / sm_solo
+            alt = token.replace("-", "_")
+            if alt in sm_by_id:
+                server_id = alt
+        if not server_id or server_id not in sm_by_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Parameter wilayah '{token}' tidak valid. Pilihan: {', '.join(VALID_WILAYAH_OPTIONS)}",
+            )
+        if server_id not in seen_ids:
+            seen_ids.add(server_id)
+            selected.append(sm_by_id[server_id])
+            normalized_labels.append(SM_SERVER_TO_WILAYAH.get(server_id, server_id))
+
+    return ",".join(normalized_labels), selected
+
+
+def _fetch_sm_analitik_server(
+    server: dict, status_filter: Optional[str] = None
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    t0 = time.perf_counter()
+    wilayah_code = SM_SERVER_TO_WILAYAH.get(server["id"], server["id"])
+    try:
+        with _connect(server, SM_ANALITIK_DB_NAME) as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+            conn.execute("SET statement_timeout = 10000")
+            if status_filter:
+                sql = SM_ANALITIK_SQL.replace(
+                    "ORDER BY c.rowid",
+                    "WHERE LOWER(TRIM(COALESCE(c.status, ''))) = %s\nORDER BY c.rowid",
+                )
+                raw_rows = conn.execute(sql, (status_filter,)).fetchall()
+            else:
+                raw_rows = conn.execute(SM_ANALITIK_SQL).fetchall()
+        rows: list[dict[str, Any]] = []
+        for r in raw_rows:
+            rows.append(
+                {
+                    "wilayah": wilayah_code,
+                    "source_id": server["id"],
+                    "source_name": server["name"],
+                    "polda": _decode_text(r[0]),
+                    "polres": _decode_text(r[1]),
+                    "provinsi": _decode_text(r[2]),
+                    "kota": _decode_text(r[3]),
+                    "nama_cctv": _decode_text(r[4]),
+                    "lat": _decode_text(r[5]),
+                    "lng": _decode_text(r[6]),
+                    "status": _decode_text(r[7]),
+                    "rtsp_cctv": _decode_text(r[8]),
+                    "hls_cctv": _decode_text(r[9]),
+                    "instansi": _decode_text(r[10]),
+                    "channel_id": _decode_text(r[11]),
+                    "jenis_cctv": _decode_text(r[12]),
+                    "keterangan_cctv": _decode_text(r[13]),
+                }
+            )
+        meta = {
+            "id": server["id"],
+            "wilayah": wilayah_code,
+            "name": server["name"],
+            "count": len(rows),
+            "ok": True,
+            "error": None,
+            "latency_ms": round((time.perf_counter() - t0) * 1000),
+        }
+        return meta, rows
+    except Exception as exc:
+        logger.warning("SM-ANALITIK gagal query server %s: %s", server["id"], exc)
+        meta = {
+            "id": server["id"],
+            "wilayah": wilayah_code,
+            "name": server["name"],
+            "count": 0,
+            "ok": False,
+            "error": _short_err(exc),
+            "latency_ms": round((time.perf_counter() - t0) * 1000),
+        }
+        return meta, []
+
+
+@router.get("/sm-analitik")
+def get_sm_analitik(
+    server_id: Optional[str] = Query(default=None, description="Opsional filter 1 server SM (mis. sm_jogja)"),
+):
+    """Mengambil data tbl_cctv (join tbl_polda & tbl_polres) dari semua source SM-*."""
+    started = time.perf_counter()
+    sm_servers = [s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")]
+    if server_id and server_id.strip().lower() != "all":
+        target_id = server_id.strip().lower()
+        sm_servers = [s for s in sm_servers if s["id"] == target_id]
+        if not sm_servers:
+            raise HTTPException(status_code=404, detail=f"Source SM '{server_id}' tidak ditemukan")
+
+    sources_meta: list[dict[str, Any]] = []
+    all_rows: list[dict[str, Any]] = []
+
+    if sm_servers:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(sm_servers)) as pool:
+            results = list(pool.map(_fetch_sm_analitik_server, sm_servers))
+        for meta, rows in results:
+            sources_meta.append(meta)
+            all_rows.extend(rows)
+
+    return {
+        "db_name": SM_ANALITIK_DB_NAME,
+        "sources": sources_meta,
+        "total": len(all_rows),
+        "rows": all_rows,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+def fetch_get_cctv_response(
+    wilayah: Optional[str] = None,
+    willayah: Optional[str] = None,
+    status_cctv: str = "all",
+) -> dict[str, Any]:
+    """Handler bersama untuk endpoint GET /get-cctv dan GET /api/integrations/get-cctv."""
+    started = time.perf_counter()
+    raw_wilayah = wilayah if wilayah is not None else willayah
+    wilayah_label, target_servers = _resolve_wilayah_servers(raw_wilayah)
+
+    status_norm = (status_cctv or "all").strip().lower()
+    if status_norm not in VALID_STATUS_CCTV_OPTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Parameter status_cctv '{status_cctv}' tidak valid. Pilihan: {', '.join(VALID_STATUS_CCTV_OPTIONS)}",
+        )
+    sql_status = None if status_norm == "all" else status_norm
+
+    sources_meta: list[dict[str, Any]] = []
+    all_rows: list[dict[str, Any]] = []
+
+    if target_servers:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(target_servers)) as pool:
+            results = list(pool.map(lambda srv: _fetch_sm_analitik_server(srv, sql_status), target_servers))
+        for meta, rows in results:
+            sources_meta.append(meta)
+            all_rows.extend(rows)
+
+    return {
+        "wilayah": wilayah_label,
+        "status_cctv": status_norm,
+        "sources": sources_meta,
+        "total": len(all_rows),
+        "data": all_rows,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+@router.get("/get-cctv")
+def get_cctv_api(
+    wilayah: Optional[str] = Query(
+        default=None,
+        description="Filter wilayah: all atau sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung (bisa dipisah koma)",
+    ),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    status_cctv: str = Query(default="all", description="Filter status CCTV: all, hidup, mati"),
+):
+    return fetch_get_cctv_response(wilayah=wilayah, willayah=willayah, status_cctv=status_cctv)
+
+
+# ---------------------------------------------------------------------------
+# Daily Counting per 1 Titik Kamera (/daily/traffic & /daily/people)
+# ---------------------------------------------------------------------------
+
+_DAILY_ROWID_CACHE: dict[tuple[str, str, str, datetime.date], tuple[int, int]] = {}
+_TRAFFIC_TABLE_CACHE: dict[str, str] = {}
+
+
+def _resolve_single_wilayah(raw_wilayah: Optional[str]) -> tuple[str, dict]:
+    val = (raw_wilayah or "").strip().lower()
+    if not val or val == "all":
+        raise HTTPException(
+            status_code=400,
+            detail="Parameter wilayah wajib diisi 1 wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, atau sc-bandung",
+        )
+    sm_by_id = {s["id"]: s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")}
+    server_id = SM_WILAYAH_MAP.get(val)
+    if not server_id:
+        alt = val.replace("-", "_")
+        if alt in sm_by_id:
+            server_id = alt
+    if not server_id or server_id not in sm_by_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Parameter wilayah '{raw_wilayah}' tidak valid. Pilihan: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
+        )
+    return SM_SERVER_TO_WILAYAH.get(server_id, server_id), sm_by_id[server_id]
+
+
+def _parse_tanggal(raw_tanggal: Optional[str]) -> datetime.date:
+    if not raw_tanggal or not raw_tanggal.strip():
+        return datetime.date.today()
+    try:
+        return datetime.date.fromisoformat(raw_tanggal.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Format tanggal harus YYYY-MM-DD") from exc
+
+
+def _resolve_traffic_table(conn, server_id: str) -> str:
+    if server_id in _TRAFFIC_TABLE_CACHE:
+        return _TRAFFIC_TABLE_CACHE[server_id]
+    rows = conn.execute(
+        """
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_name IN ('summary_traffic_categories', 'summary_traffic_category')
+        """
+    ).fetchall()
+    found = {_decode_text(r[0]) for r in rows}
+    if "summary_traffic_categories" in found:
+        tbl = "summary_traffic_categories"
+    elif "summary_traffic_category" in found:
+        tbl = "summary_traffic_category"
+    else:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tabel summary traffic tidak ditemukan di server {server_id}",
+        )
+    _TRAFFIC_TABLE_CACHE[server_id] = tbl
+    return tbl
+
+
+def _find_table_rowid_bounds(
+    conn,
+    server_id: str,
+    db_name: str,
+    table_name: str,
+    target_date: datetime.date,
+) -> tuple[Optional[int], Optional[int]]:
+    """Binary search batas rowid untuk target_date pada tabel summary berbasis rowid."""
+    if table_name not in ("summary_traffic_categories", "summary_traffic_category", "summary_human_body"):
+        raise ValueError(f"Unsupported table: {table_name}")
+
+    today = datetime.date.today()
+    cache_key = (server_id, db_name, table_name, target_date)
+    if target_date < today and cache_key in _DAILY_ROWID_CACHE:
+        return _DAILY_ROWID_CACHE[cache_key]
+
+    bounds = conn.execute(f"SELECT MIN(rowid), MAX(rowid) FROM public.{table_name}").fetchone()
+    if not bounds or bounds[0] is None or bounds[1] is None:
+        return None, None
+    lo, hi = int(bounds[0]), int(bounds[1])
+
+    def first_row_at_or_after(rid: int):
+        return conn.execute(
+            f"SELECT rowid, ctddate FROM public.{table_name} WHERE rowid >= %s ORDER BY rowid ASC LIMIT 1",
+            (rid,),
+        ).fetchone()
+
+    l, r = lo, hi
+    start_id: Optional[int] = None
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < target_date:
+            l = max(mid + 1, rid + 1)
+        else:
+            start_id = rid
+            r = mid - 1
+
+    if start_id is None:
+        return None, None
+
+    next_day = target_date + datetime.timedelta(days=1)
+    l, r = start_id, hi
+    end_id = hi
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < next_day:
+            l = max(mid + 1, rid + 1)
+        else:
+            end_id = rid - 1
+            r = mid - 1
+
+    if end_id < start_id:
+        return None, None
+
+    if target_date < today:
+        _DAILY_ROWID_CACHE[cache_key] = (start_id, end_id)
+    return start_id, end_id
+
+
+def _fetch_single_cctv_info(server: dict, wilayah_code: str, nama_cctv: str) -> Optional[dict[str, Any]]:
+    try:
+        with _connect(server, SM_ANALITIK_DB_NAME) as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+            conn.execute("SET statement_timeout = 5000")
+            sql = SM_ANALITIK_SQL.replace(
+                "ORDER BY c.rowid",
+                "WHERE LOWER(TRIM(COALESCE(c.nama_cctv, ''))) = LOWER(TRIM(%s))\nORDER BY c.rowid\nLIMIT 1",
+            )
+            r = conn.execute(sql, (nama_cctv,)).fetchone()
+            if not r:
+                return None
+            return {
+                "wilayah": wilayah_code,
+                "source_id": server["id"],
+                "source_name": server["name"],
+                "polda": _decode_text(r[0]),
+                "polres": _decode_text(r[1]),
+                "provinsi": _decode_text(r[2]),
+                "kota": _decode_text(r[3]),
+                "nama_cctv": _decode_text(r[4]),
+                "lat": _decode_text(r[5]),
+                "lng": _decode_text(r[6]),
+                "status": _decode_text(r[7]),
+                "rtsp_cctv": _decode_text(r[8]),
+                "hls_cctv": _decode_text(r[9]),
+                "instansi": _decode_text(r[10]),
+                "channel_id": _decode_text(r[11]),
+                "jenis_cctv": _decode_text(r[12]),
+                "keterangan_cctv": _decode_text(r[13]),
+            }
+    except Exception:
+        return None
+
+
+def _slug_key(label: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", (label or "").strip().lower()).strip("_")
+    return slug or "lainnya"
+
+
+def fetch_daily_traffic_response(
+    wilayah: Optional[str],
+    nama_cctv: str,
+    tanggal: Optional[str] = None,
+    willayah: Optional[str] = None,
+    date: Optional[str] = None,
+) -> dict[str, Any]:
+    """Counting traffic per jam (00.00-24.00) dengan rincian jenis kendaraan untuk 1 titik kamera pada 1 tanggal."""
+    started = time.perf_counter()
+    wilayah_code, server = _resolve_single_wilayah(wilayah if wilayah is not None else willayah)
+    cctv_name = (nama_cctv or "").strip()
+    if not cctv_name:
+        raise HTTPException(status_code=400, detail="Parameter nama_cctv wajib diisi")
+    target_date = _parse_tanggal(tanggal if tanggal is not None else date)
+
+    cctv_info = _fetch_single_cctv_info(server, wilayah_code, cctv_name)
+    resolved_name = (cctv_info or {}).get("nama_cctv") or cctv_name
+
+    try:
+        with _connect(server, SM_ANALITIK_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 15000")
+                table_name = _resolve_traffic_table(conn, server["id"])
+                master_jenis_rows = conn.execute(
+                    """
+                    SELECT DISTINCT jenis_kendaraan
+                    FROM public.mstr_jenis_kendaraan
+                    WHERE jenis_kendaraan IS NOT NULL AND TRIM(jenis_kendaraan) <> ''
+                    ORDER BY jenis_kendaraan
+                    """
+                ).fetchall()
+                start_id, end_id = _find_table_rowid_bounds(
+                    conn, server["id"], SM_ANALITIK_DB_NAME, table_name, target_date
+                )
+                agg_rows = []
+                if start_id is not None and end_id is not None:
+                    pad = 50000
+                    agg_rows = conn.execute(
+                        f"""
+                        SELECT
+                            EXTRACT(HOUR FROM s.ctdtime)::int AS jam_ke,
+                            COALESCE(
+                                NULLIF(TRIM(m.jenis_kendaraan), ''),
+                                NULLIF(TRIM(s.car_type), ''),
+                                'LAINNYA'
+                            ) AS kategori,
+                            COALESCE(SUM(s.jml), 0)::bigint AS total
+                        FROM public.{table_name} s
+                        LEFT JOIN public.dahua_car_type d ON d.codetype = s.car_type
+                        LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                        WHERE s.rowid BETWEEN %s AND %s
+                          AND s.ctddate = %s
+                          AND LOWER(TRIM(COALESCE(s.channel_name, ''))) = LOWER(TRIM(%s))
+                        GROUP BY jam_ke, kategori
+                        """,
+                        (max(0, start_id - pad), end_id + pad, target_date, resolved_name),
+                    ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Daily traffic DB error (%s): %s", server["id"], _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data traffic dari sumber database") from exc
+
+    # Siapkan daftar kategori (dari master + kategori lain yang muncul di data)
+    cat_keys: list[str] = []
+    cat_set: set[str] = set()
+    for (j_name,) in master_jenis_rows:
+        k = _slug_key(_decode_text(j_name) or "")
+        if k not in cat_set:
+            cat_set.add(k)
+            cat_keys.append(k)
+
+    counts: dict[tuple[int, str], int] = {}
+    for jam, kategori, total in agg_rows:
+        if jam is None:
+            continue
+        k = _slug_key(_decode_text(kategori) or "lainnya")
+        if k not in cat_set:
+            cat_set.add(k)
+            cat_keys.append(k)
+        key = (int(jam), k)
+        counts[key] = counts.get(key, 0) + int(total or 0)
+
+    totals_by_cat: dict[str, int] = {k: 0 for k in cat_keys}
+    grand_total = 0
+    rows: list[dict[str, Any]] = []
+    for hour in range(24):
+        row_item: dict[str, Any] = {
+            "hour": hour,
+            "jam": f"{hour:02d}.00-{hour + 1:02d}.00",
+        }
+        row_total = 0
+        for k in cat_keys:
+            val = counts.get((hour, k), 0)
+            row_item[k] = val
+            totals_by_cat[k] += val
+            row_total += val
+        row_item["total"] = row_total
+        grand_total += row_total
+        rows.append(row_item)
+
+    totals_out: dict[str, int] = {**totals_by_cat, "total": grand_total}
+
+    return {
+        "wilayah": wilayah_code,
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": SM_ANALITIK_DB_NAME,
+        "table_name": table_name,
+        "tanggal": target_date.isoformat(),
+        "nama_cctv": resolved_name,
+        "cctv": cctv_info,
+        "categories": cat_keys,
+        "rows": rows,
+        "totals": totals_out,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+def fetch_daily_people_response(
+    wilayah: Optional[str],
+    nama_cctv: str,
+    tanggal: Optional[str] = None,
+    willayah: Optional[str] = None,
+    date: Optional[str] = None,
+) -> dict[str, Any]:
+    """Counting people mobility per jam (00.00-24.00) dengan rincian gender untuk 1 titik kamera pada 1 tanggal."""
+    started = time.perf_counter()
+    wilayah_code, server = _resolve_single_wilayah(wilayah if wilayah is not None else willayah)
+    cctv_name = (nama_cctv or "").strip()
+    if not cctv_name:
+        raise HTTPException(status_code=400, detail="Parameter nama_cctv wajib diisi")
+    target_date = _parse_tanggal(tanggal if tanggal is not None else date)
+
+    cctv_info = _fetch_single_cctv_info(server, wilayah_code, cctv_name)
+    resolved_name = (cctv_info or {}).get("nama_cctv") or cctv_name
+
+    try:
+        with _connect(server, PEOPLE_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 15000")
+                start_id, end_id = _find_table_rowid_bounds(
+                    conn, server["id"], PEOPLE_DB_NAME, PEOPLE_TABLE_NAME, target_date
+                )
+                agg_rows = []
+                if start_id is not None and end_id is not None:
+                    pad = 50000
+                    agg_rows = conn.execute(
+                        f"""
+                        SELECT
+                            EXTRACT(HOUR FROM ctdtime)::int AS jam_ke,
+                            COALESCE(gender, '0') AS gender,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM public.{PEOPLE_TABLE_NAME}
+                        WHERE rowid BETWEEN %s AND %s
+                          AND ctddate = %s
+                          AND LOWER(TRIM(COALESCE(channel_name, ''))) = LOWER(TRIM(%s))
+                        GROUP BY jam_ke, COALESCE(gender, '0')
+                        """,
+                        (max(0, start_id - pad), end_id + pad, target_date, resolved_name),
+                    ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Daily people DB error (%s): %s", server["id"], _short_err(exc))
+        raise HTTPException(status_code=503, detail="Gagal mengambil data people dari sumber database") from exc
+
+    counts: dict[tuple[int, str], int] = {}
+    for jam, g_code, total in agg_rows:
+        if jam is None:
+            continue
+        g_norm = str(_decode_text(g_code) or "0").strip()
+        if g_norm not in PEOPLE_GENDER_MAP:
+            g_norm = "0"
+        key = (int(jam), g_norm)
+        counts[key] = counts.get(key, 0) + int(total or 0)
+
+    rows: list[dict[str, Any]] = []
+    grand_pria = 0
+    grand_wanita = 0
+    grand_unknown = 0
+    for hour in range(24):
+        p = counts.get((hour, "1"), 0)
+        w = counts.get((hour, "2"), 0)
+        u = counts.get((hour, "0"), 0)
+        tot = p + w + u
+        grand_pria += p
+        grand_wanita += w
+        grand_unknown += u
+        rows.append(
+            {
+                "hour": hour,
+                "jam": f"{hour:02d}.00-{hour + 1:02d}.00",
+                "pria": p,
+                "wanita": w,
+                "tidak_teridentifikasi": u,
+                "total": tot,
+            }
+        )
+
+    return {
+        "wilayah": wilayah_code,
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": PEOPLE_DB_NAME,
+        "table_name": PEOPLE_TABLE_NAME,
+        "tanggal": target_date.isoformat(),
+        "nama_cctv": resolved_name,
+        "cctv": cctv_info,
+        "gender_mapping": PEOPLE_GENDER_MAP,
+        "rows": rows,
+        "totals": {
+            "pria": grand_pria,
+            "wanita": grand_wanita,
+            "tidak_teridentifikasi": grand_unknown,
+            "total": grand_pria + grand_wanita + grand_unknown,
+        },
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+@router.get("/daily/traffic")
+def get_daily_traffic_api(
+    wilayah: Optional[str] = Query(default=None, description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung"),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+    tanggal: Optional[str] = Query(default=None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+    date: Optional[str] = Query(default=None, description="Alias parameter tanggal"),
+):
+    return fetch_daily_traffic_response(
+        wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv, tanggal=tanggal, date=date
+    )
+
+
+@router.get("/daily/people")
+def get_daily_people_api(
+    wilayah: Optional[str] = Query(default=None, description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung"),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+    tanggal: Optional[str] = Query(default=None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+    date: Optional[str] = Query(default=None, description="Alias parameter tanggal"),
+):
+    return fetch_daily_people_response(
+        wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv, tanggal=tanggal, date=date
+    )

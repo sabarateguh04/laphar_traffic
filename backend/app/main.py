@@ -1,7 +1,9 @@
 """Entrypoint FastAPI — Laphar Traffic & Integrasi Database."""
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from typing import Optional
+
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -42,6 +44,52 @@ app.include_router(routes_integrations.router)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/get-cctv")
+def get_cctv_root(
+    wilayah: Optional[str] = Query(
+        default=None,
+        description="Filter wilayah: all atau sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung (bisa dipisah koma)",
+    ),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    status_cctv: str = Query(default="all", description="Filter status CCTV: all, hidup, mati"),
+):
+    return routes_integrations.fetch_get_cctv_response(
+        wilayah=wilayah, willayah=willayah, status_cctv=status_cctv
+    )
+
+
+@app.get("/daily/traffic")
+def get_daily_traffic_root(
+    wilayah: Optional[str] = Query(
+        default=None,
+        description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
+    ),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+    tanggal: Optional[str] = Query(default=None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+    date: Optional[str] = Query(default=None, description="Alias parameter tanggal"),
+):
+    return routes_integrations.fetch_daily_traffic_response(
+        wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv, tanggal=tanggal, date=date
+    )
+
+
+@app.get("/daily/people")
+def get_daily_people_root(
+    wilayah: Optional[str] = Query(
+        default=None,
+        description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
+    ),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+    tanggal: Optional[str] = Query(default=None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+    date: Optional[str] = Query(default=None, description="Alias parameter tanggal"),
+):
+    return routes_integrations.fetch_daily_people_response(
+        wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv, tanggal=tanggal, date=date
+    )
 
 
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"

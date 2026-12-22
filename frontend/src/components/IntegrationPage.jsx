@@ -3,6 +3,8 @@ import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
 import PeopleMobilityApiPanel from "./PeopleMobilityApiPanel.jsx";
 import PeopleMobilityPanel from "./PeopleMobilityPanel.jsx";
+import SmAnalitikApiPanel from "./SmAnalitikApiPanel.jsx";
+import SmAnalitikPanel from "./SmAnalitikPanel.jsx";
 import {
   getIntegrationDatabases,
   getIntegrationSchemas,
@@ -15,7 +17,7 @@ import {
 /** Halaman "Integrasi" — sub-menu Laphar Traffic, People Mobility, API, serta Server & Query (khusus admin). */
 export default function IntegrationPage({ userRole = "operator" }) {
   const isAdmin = userRole === "admin";
-  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "people" | "people_api" | "server"
+  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -231,6 +233,12 @@ export default function IntegrationPage({ userRole = "operator" }) {
             <button type="button" data-on={tab === "people_api"} onClick={() => setTab("people_api")}>
               People Mobility - API
             </button>
+            <button type="button" data-on={tab === "sm_analitik"} onClick={() => setTab("sm_analitik")}>
+              SM-ANALITIK
+            </button>
+            <button type="button" data-on={tab === "sm_analitik_api"} onClick={() => setTab("sm_analitik_api")}>
+              SM-ANALITIK - API
+            </button>
             {isAdmin && (
               <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
                 Server &amp; Query
@@ -246,6 +254,10 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "Counting People Mobility per jam & gender (summary_human_body)"
               : tab === "people_api"
               ? "Dokumentasi & contoh JSON API People Mobility untuk integrasi pihak lain"
+              : tab === "sm_analitik"
+              ? "Daftar CCTV semua source SM-*"
+              : tab === "sm_analitik_api"
+              ? "Dokumentasi & live test API GET /get-cctv"
               : "Laporan Harian Traffic"}
           </span>
         </div>
@@ -254,6 +266,8 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
         {tab === "people" && <PeopleMobilityPanel />}
         {tab === "people_api" && <PeopleMobilityApiPanel />}
+        {tab === "sm_analitik" && <SmAnalitikPanel />}
+        {tab === "sm_analitik_api" && <SmAnalitikApiPanel />}
 
         {isAdmin && tab === "server" && (
           <>

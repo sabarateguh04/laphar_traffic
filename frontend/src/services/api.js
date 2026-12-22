@@ -70,3 +70,31 @@ export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
   return request(`/integrations/people-mobility${qs ? `?${qs}` : ""}`);
 };
 export const getPeopleMobilitySources = () => request("/integrations/people-mobility/sources");
+
+// ---- SM-ANALITIK (tbl_cctv join tbl_polda & tbl_polres semua source SM-*) ----
+export const getSmAnalitik = ({ serverId } = {}) => {
+  const params = new URLSearchParams();
+  if (serverId && serverId !== "all") params.set("server_id", serverId);
+  const qs = params.toString();
+  return request(`/integrations/sm-analitik${qs ? `?${qs}` : ""}`);
+};
+export const getCctvApiList = ({ wilayah = "all", statusCctv = "all" } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (statusCctv) params.set("status_cctv", statusCctv);
+  return request(`/integrations/get-cctv?${params.toString()}`);
+};
+export const getDailyTraffic = ({ wilayah, namaCctv, tanggal } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (namaCctv) params.set("nama_cctv", namaCctv);
+  if (tanggal) params.set("tanggal", tanggal);
+  return request(`/integrations/daily/traffic?${params.toString()}`);
+};
+export const getDailyPeople = ({ wilayah, namaCctv, tanggal } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (namaCctv) params.set("nama_cctv", namaCctv);
+  if (tanggal) params.set("tanggal", tanggal);
+  return request(`/integrations/daily/people?${params.toString()}`);
+};
