@@ -1000,8 +1000,11 @@ SELECT
         WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'Y' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'Y' THEN 'KELUAR'
         WHEN UPPER(TRIM(COALESCE(c.cctv_in, ''))) = 'Y' AND UPPER(TRIM(COALESCE(c.cctv_out, ''))) = 'N' THEN 'MASUK'
         ELSE NULL
-    END AS keterangan_cctv
+    END AS keterangan_cctv,
+    cat.category AS category
 FROM public.tbl_cctv c
+LEFT JOIN public.mstr_cctv_category cat
+    ON c.cctv_category_id = cat.rowid
 LEFT JOIN public.tbl_polda p
     ON TRIM(CAST(p.polda_id AS TEXT)) = TRIM(CAST(c.polda_id AS TEXT))
 LEFT JOIN public.tbl_polres pr
@@ -1105,6 +1108,7 @@ def _fetch_sm_analitik_server(
                     "channel_id": _decode_text(r[11]),
                     "jenis_cctv": _decode_text(r[12]),
                     "keterangan_cctv": _decode_text(r[13]),
+                    "category": _decode_text(r[14]) if len(r) > 14 else None,
                 }
             )
         meta = {
