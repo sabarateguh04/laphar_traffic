@@ -1,16 +1,19 @@
 """Endpoint menu Integrasi — daftar server PostgreSQL dari .env, test koneksi, query testing, dan laphar traffic."""
+import asyncio
 import concurrent.futures
 import datetime
 import decimal
 import json
 import logging
 import re
+import shutil
 import time
 import uuid
 from typing import Any, Optional
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth import require_admin
@@ -1627,3 +1630,157 @@ def get_daily_people_api(
     return fetch_daily_people_response(
         wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv, tanggal=tanggal, date=date
     )
+
+
+# ---------------------------------------------------------------------------
+# RTSP -> MJPEG Live Relay (/stream/rtsp & /api/integrations/stream/rtsp)
+# Mengambil field rtsp_cctv langsung dari /get-cctv sesuai (wilayah, nama_cctv)
+# ---------------------------------------------------------------------------
+
+_RTSP_LOOKUP_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_RTSP_CACHE_TTL_SEC = 120.0
+_RTSP_MAX_CONCURRENT = 24
+_RTSP_ACTIVE_STREAMS = 0
+
+
+def _lookup_rtsp_cctv(wilayah: Optional[str], nama_cctv: str) -> tuple[str, str]:
+    wilayah_norm, srv = _resolve_single_wilayah(wilayah)
+    now = time.monotonic()
+    cached = _RTSP_LOOKUP_CACHE.get(wilayah_norm)
+    if cached and now - cached[0] < _RTSP_CACHE_TTL_SEC:
+        mapping = cached[1]
+    else:
+        _, rows = _fetch_sm_analitik_server(srv, None)
+        mapping = {}
+        for row in rows:
+            nm = str(row.get("nama_cctv") or "").strip()
+            rtsp = str(row.get("rtsp_cctv") or "").strip()
+            if nm and rtsp:
+                mapping[nm.lower()] = rtsp
+        _RTSP_LOOKUP_CACHE[wilayah_norm] = (now, mapping)
+
+    target = nama_cctv.strip().lower()
+    rtsp_url = mapping.get(target)
+    if not rtsp_url:
+        for k, v in mapping.items():
+            if target in k or k in target:
+                rtsp_url = v
+                break
+    if not rtsp_url or not re.match(r"^(rtsp|rtmp)://", rtsp_url, re.IGNORECASE):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Field rtsp_cctv tidak tersedia untuk CCTV '{nama_cctv}' pada wilayah '{wilayah_norm}'",
+        )
+    return wilayah_norm, rtsp_url
+
+
+async def stream_rtsp_response(
+    request: Request,
+    wilayah: Optional[str] = None,
+    willayah: Optional[str] = None,
+    nama_cctv: str = "",
+) -> StreamingResponse:
+    global _RTSP_ACTIVE_STREAMS
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(status_code=503, detail="ffmpeg tidak tersedia di server untuk relay RTSP")
+    if _RTSP_ACTIVE_STREAMS >= _RTSP_MAX_CONCURRENT:
+        raise HTTPException(status_code=503, detail="Batas maksimum stream RTSP aktif tercapai")
+
+    raw_wilayah = wilayah if wilayah is not None else willayah
+    _, rtsp_url = await asyncio.to_thread(_lookup_rtsp_cctv, raw_wilayah, nama_cctv)
+
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-rtsp_transport",
+        "tcp",
+        "-rw_timeout",
+        "10000000",
+        "-i",
+        rtsp_url,
+        "-an",
+        "-vf",
+        "scale=640:-2",
+        "-r",
+        "5",
+        "-q:v",
+        "6",
+        "-f",
+        "mjpeg",
+        "-",
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+    async def frame_generator():
+        global _RTSP_ACTIVE_STREAMS
+        _RTSP_ACTIVE_STREAMS += 1
+        buf = bytearray()
+        try:
+            assert proc.stdout is not None
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    chunk = await asyncio.wait_for(proc.stdout.read(16384), timeout=15.0)
+                except asyncio.TimeoutError:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while True:
+                    start = buf.find(b"\xff\xd8")
+                    if start == -1:
+                        if len(buf) > 262144:
+                            buf.clear()
+                        break
+                    end = buf.find(b"\xff\xd9", start + 2)
+                    if end == -1:
+                        if start > 0:
+                            del buf[:start]
+                        break
+                    jpg = bytes(buf[start : end + 2])
+                    del buf[: end + 2]
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                        + jpg
+                        + b"\r\n"
+                    )
+        finally:
+            _RTSP_ACTIVE_STREAMS = max(0, _RTSP_ACTIVE_STREAMS - 1)
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=3.0)
+                except Exception:
+                    pass
+
+    return StreamingResponse(
+        frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/stream/rtsp")
+async def get_stream_rtsp_api(
+    request: Request,
+    wilayah: Optional[str] = Query(default=None, description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung"),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+):
+    return await stream_rtsp_response(request=request, wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv)

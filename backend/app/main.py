@@ -92,6 +92,21 @@ def get_daily_people_root(
     )
 
 
+@app.get("/stream/rtsp")
+async def get_stream_rtsp_root(
+    request: Request,
+    wilayah: Optional[str] = Query(
+        default=None,
+        description="Kode wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
+    ),
+    willayah: Optional[str] = Query(default=None, description="Alias parameter wilayah"),
+    nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
+):
+    return await routes_integrations.stream_rtsp_response(
+        request=request, wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv
+    )
+
+
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if FRONTEND_DIST_DIR.is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST_DIR, html=True), name="frontend")
