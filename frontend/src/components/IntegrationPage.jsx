@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
+import LapharTrafficRealtimePanel from "./LapharTrafficRealtimePanel.jsx";
 import PeopleMobilityApiPanel from "./PeopleMobilityApiPanel.jsx";
 import PeopleMobilityPanel from "./PeopleMobilityPanel.jsx";
 import SmAnalitikApiPanel from "./SmAnalitikApiPanel.jsx";
@@ -17,7 +18,7 @@ import {
 /** Halaman "Integrasi" — sub-menu Laphar Traffic, People Mobility, API, serta Server & Query (khusus admin). */
 export default function IntegrationPage({ userRole = "operator" }) {
   const isAdmin = userRole === "admin";
-  const [tab, setTab] = useState("laphar"); // "laphar" | "laphar_api" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
+  const [tab, setTab] = useState("laphar_realtime"); // "laphar_realtime" | "laphar" | "laphar_api" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -45,7 +46,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
 
   useEffect(() => {
     if (!isAdmin && tab === "server") {
-      setTab("laphar");
+      setTab("laphar_realtime");
     }
   }, [isAdmin, tab]);
 
@@ -221,8 +222,11 @@ export default function IntegrationPage({ userRole = "operator" }) {
       <div className="flex flex-col gap-2">
         <div className="panel px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
           <div className="seg flex-wrap">
+            <button type="button" data-on={tab === "laphar_realtime"} onClick={() => setTab("laphar_realtime")}>
+              Laphar Traffic Realtime
+            </button>
             <button type="button" data-on={tab === "laphar"} onClick={() => setTab("laphar")}>
-              Laphar Traffic
+              Laphar Traffic per-jam
             </button>
             <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
               Laphar Traffic - API
@@ -258,10 +262,13 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "Daftar CCTV semua source SM-*"
               : tab === "sm_analitik_api"
               ? "Dokumentasi & live test API GET /get-cctv"
-              : "Laporan Harian Traffic"}
+              : tab === "laphar"
+              ? "Laporan Traffic per-jam"
+              : "Laporan Traffic Realtime"}
           </span>
         </div>
 
+        {tab === "laphar_realtime" && <LapharTrafficRealtimePanel />}
         {tab === "laphar" && <LapharTrafficPanel />}
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
         {tab === "people" && <PeopleMobilityPanel />}
@@ -588,7 +595,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
               <h2 className="kicker">Query Testing — Jalankan Query SELECT</h2>
               <span className="text-[11px] px-2 py-0.5 rounded bg-[#1a2333] text-[#8b97a8] border border-[#2a3240]">
-                Read-Only · Timeout 10s
+                Read-Only · Timeout 60s
               </span>
             </div>
             <p className="text-xs text-[#6d788a] mb-3">

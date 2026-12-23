@@ -199,6 +199,8 @@ def _raw_err(exc: Exception) -> str:
 def _short_err(exc: Exception) -> str:
     text = _raw_err(exc)
     low = text.lower()
+    if "canceling statement due to statement timeout" in low:
+        return "Query dibatalkan karena melebihi batas waktu. Tabel besar bisa lebih lama saat data belum ada di cache server."
     if "connection timeout expired" in low or "timeout expired" in low:
         return "Koneksi database timeout. Server tidak merespons tepat waktu, atau slot koneksi PostgreSQL sedang penuh."
     if "too many connections" in low or "remaining connection slots" in low or "too many clients" in low:
@@ -370,7 +372,8 @@ def run_server_select_query(server_id: str, payload: SelectQueryRequest):
         with _connect(server, target_db) as conn:
             with conn.transaction():
                 conn.execute("SET LOCAL TRANSACTION READ ONLY")
-                conn.execute("SET LOCAL statement_timeout = 10000")
+                # Tabel besar di server remote sering butuh >10 dtk saat data belum ada di cache.
+                conn.execute("SET LOCAL statement_timeout = 60000")
                 cur = conn.execute(sql)
                 columns = [desc.name for desc in cur.description] if cur.description else []
                 fetched = cur.fetchmany(limit + 1) if columns else []

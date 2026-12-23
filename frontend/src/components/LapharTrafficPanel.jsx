@@ -1,5 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import html2canvas from "html2canvas";
+import { jsPDF } from "jspdf";
+import ExcelJS from "exceljs";
 import { getLapharTraffic } from "../services/api.js";
+
+const OPERASI_MULAI = "2026-12-21";
 
 function todayLocalIso() {
   const d = new Date();
@@ -17,53 +22,190 @@ function formatDateIndonesian(iso) {
     .toUpperCase();
 }
 
+function hariKe(iso) {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const [sy, sm, sd] = OPERASI_MULAI.split("-").map(Number);
+  const diff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1;
+  return diff >= 1 ? diff : null;
+}
+
+function reportTitle(iso, jenisKendaraan) {
+  const year = (iso || "").slice(0, 4) || "2026";
+  const day = hariKe(iso);
+  const base = `HASIL COUNTING TRAFFIC CCTV SMART PROVINCE BATAS PROVINSI DIY-JAWA TENGAH OPERASI LILIN PROGO ${year}`;
+  const withDay = day ? `${base} HARI KE: ${day}` : base;
+  return jenisKendaraan ? `${withDay} (${jenisKendaraan})` : withDay;
+}
+
 function fmtNum(n) {
+  return new Intl.NumberFormat("id-ID").format(n || 0);
+}
+
+function fmtComma(n) {
   return new Intl.NumberFormat("en-US").format(n || 0);
 }
 
-function lerpChannel(a, b, t) {
-  return Math.round(a + (b - a) * t);
+function lastCompletedHour(dateIso, now = new Date()) {
+  const today = todayLocalIso();
+  if (!dateIso || dateIso < today) return 23;
+  if (dateIso > today) return -1;
+  return now.getHours() - 1;
 }
 
-function heatBg(val, max, palette = "traffic") {
-  if (!max || val <= 0) return undefined;
-  const t = Math.max(0, Math.min(1, val / max));
-  if (palette === "masuk") {
-    // Hijau muda -> hijau lebih pekat
-    const r = lerpChannel(237, 169, t);
-    const g = lerpChannel(247, 219, t);
-    const b = lerpChannel(232, 142, t);
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  if (palette === "keluar") {
-    // Oranye muda -> oranye lebih pekat
-    const r = lerpChannel(254, 244, t);
-    const g = lerpChannel(240, 176, t);
-    const b = lerpChannel(230, 132, t);
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  // Traffic heatmap: hijau lembut (rendah) -> kuning lembut (sedang) -> merah lembut (tinggi)
-  const stops =
-    t <= 0.5
-      ? [[220, 245, 226], [254, 243, 199], t * 2]
-      : [[254, 243, 199], [252, 165, 165], (t - 0.5) * 2];
-  const [c1, c2, localT] = stops;
-  return `rgb(${lerpChannel(c1[0], c2[0], localT)}, ${lerpChannel(c1[1], c2[1], localT)}, ${lerpChannel(
-    c1[2],
-    c2[2],
-    localT
-  )})`;
+function zeroHourRow(row, locations) {
+  const values = {};
+  for (const loc of locations) values[loc.key] = { masuk: 0, keluar: 0 };
+  return {
+    ...row,
+    values,
+    jumlah_masuk: 0,
+    jumlah_keluar: 0,
+  };
 }
 
-/** Sub-menu "Laphar Traffic" — Laporan Harian Traffic Batas Provinsi DIY (SM Jogja -> sm_master_data). */
+function applyHourCutoff(data, cutoffHour) {
+  const rows = (data.rows || []).map((row) => (row.hour <= cutoffHour ? row : zeroHourRow(row, data.locations)));
+  const byLocation = {};
+  let jumlahMasuk = 0;
+  let jumlahKeluar = 0;
+  for (const loc of data.locations) byLocation[loc.key] = { masuk: 0, keluar: 0 };
+  for (const row of rows) {
+    jumlahMasuk += row.jumlah_masuk;
+    jumlahKeluar += row.jumlah_keluar;
+    for (const loc of data.locations) {
+      byLocation[loc.key].masuk += row.values[loc.key]?.masuk ?? 0;
+      byLocation[loc.key].keluar += row.values[loc.key]?.keluar ?? 0;
+    }
+  }
+  return {
+    rows,
+    totals: {
+      by_location: byLocation,
+      jumlah_masuk: jumlahMasuk,
+      jumlah_keluar: jumlahKeluar,
+    },
+  };
+}
+
+const THEME = {
+  title: "#203864",
+  date: "#2F5597",
+  jamHead: "#203864",
+  locHeadBlue: "#2F5597",
+  locHeadTeal: "#1F7A8C",
+  masukHead: "#DCEAF7",
+  masukHeadText: "#203864",
+  keluarHead: "#FCE5D7",
+  keluarHeadText: "#7C3404",
+  jumlahMasuk: "#2D7E32",
+  jumlahKeluar: "#C65A11",
+  sidebar: "#EEF1F6",
+  sidebarText: "#203864",
+  footerJam: "#203864",
+  footerTotal: "#305599",
+  zero: "#FF0000",
+  zeroText: "#FFFFFF",
+  borderHead: "#8FA4C4",
+  borderBody: "#B7C3D6",
+  bodyText: "#1F2937",
+};
+
+function hexToRgb(hex) {
+  const h = hex.replace("#", "");
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+function mixHex(from, to, t) {
+  const a = hexToRgb(from);
+  const b = hexToRgb(to);
+  const p = Math.max(0, Math.min(1, t));
+  const rgb = a.map((v, i) => Math.round(v + (b[i] - v) * p));
+  return `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function valueStyle(value, pending = false) {
+  if (Number(value) === 0) {
+    if (pending) return { backgroundColor: "#FFFFFF", color: THEME.bodyText };
+    return { backgroundColor: THEME.zero, color: THEME.zeroText };
+  }
+  return { backgroundColor: "#FFFFFF", color: THEME.bodyText };
+}
+
+function jumlahStyle(value, max, kind, pending = false) {
+  const scales = {
+    masuk: ["#E2F0D9", "#D5E8CC"],
+    keluar: ["#FBE5D6", "#F7D9C4"],
+  };
+  const [from, to] = scales[kind];
+  if (Number(value) === 0) return { backgroundColor: from, color: THEME.bodyText };
+  const t = max > 0 ? Math.max(0, Math.min(1, Number(value) / max)) : 0;
+  return { backgroundColor: mixHex(from, to, t), color: THEME.bodyText };
+}
+
+function jumlahMaxima(rows, cutoffHour) {
+  let masuk = 0;
+  let keluar = 0;
+  for (const row of rows) {
+    if (row.hour > cutoffHour) continue;
+    masuk = Math.max(masuk, row.jumlah_masuk || 0);
+    keluar = Math.max(keluar, row.jumlah_keluar || 0);
+  }
+  return { masuk, keluar };
+}
+
+function locHeadColor(idx) {
+  return idx % 2 === 0 ? THEME.locHeadBlue : THEME.locHeadTeal;
+}
+
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function buildMatrix(data, rows) {
+  const header1 = ["Jam"];
+  const header2 = [""];
+  for (const loc of data.locations) {
+    header1.push(loc.label, "");
+    header2.push("Masuk", "Keluar");
+  }
+  header1.push("JUMLAH MASUK", "JUMLAH KELUAR");
+  header2.push("", "");
+  const body = rows.map((r) => [
+    r.jam,
+    ...data.locations.flatMap((loc) => [r.values[loc.key]?.masuk ?? 0, r.values[loc.key]?.keluar ?? 0]),
+    r.jumlah_masuk,
+    r.jumlah_keluar,
+  ]);
+  const total = [
+    "KESELURUHAN",
+    ...data.locations.flatMap((loc) => [
+      data.totals.by_location[loc.key]?.masuk ?? 0,
+      data.totals.by_location[loc.key]?.keluar ?? 0,
+    ]),
+    data.totals.jumlah_masuk,
+    data.totals.jumlah_keluar,
+  ];
+  return { header1, header2, body, total };
+}
+
+/** Sub-menu "Laphar Traffic" — laporan counting batas provinsi, tampilan mengikuti lembar Operasi Lilin. */
 export default function LapharTrafficPanel() {
   const [date, setDate] = useState(todayLocalIso);
   const [jenisKendaraan, setJenisKendaraan] = useState("");
   const [hideEmptyHours, setHideEmptyHours] = useState(false);
-  const [showCctvList, setShowCctvList] = useState(true);
+  const [showCctvList, setShowCctvList] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState("");
+  const [clock, setClock] = useState(() => Date.now());
+  const tableRef = useRef(null);
 
   async function load(targetDate = date, targetJenis = jenisKendaraan) {
     setLoading(true);
@@ -86,66 +228,223 @@ export default function LapharTrafficPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date, jenisKendaraan]);
 
-  function handleExportCsv() {
-    if (!data) return;
-    const header1 = [
-      "Jam",
-      ...data.locations.flatMap((loc) => [`${loc.label} (Masuk)`, `${loc.label} (Keluar)`]),
-      "JUMLAH MASUK",
-      "JUMLAH KELUAR",
-    ];
-    const bodyRows = visibleRows.map((r) => [
-      r.jam,
-      ...data.locations.flatMap((loc) => [
-        r.values[loc.key]?.masuk ?? 0,
-        r.values[loc.key]?.keluar ?? 0,
-      ]),
-      r.jumlah_masuk,
-      r.jumlah_keluar,
-    ]);
-    const totalRow = [
-      "TOTAL",
-      ...data.locations.flatMap((loc) => [
-        data.totals.by_location[loc.key]?.masuk ?? 0,
-        data.totals.by_location[loc.key]?.keluar ?? 0,
-      ]),
-      data.totals.jumlah_masuk,
-      data.totals.jumlah_keluar,
-    ];
-    const escape = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const csv = [header1, ...bodyRows, totalRow].map((row) => row.map(escape).join(",")).join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `laphar-traffic-${data.date}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+  useEffect(() => {
+    const id = setInterval(() => setClock(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
-  const allRows = data?.rows || [];
+  const cutoffHour = lastCompletedHour(date, new Date(clock));
+  const display = data ? applyHourCutoff(data, cutoffHour) : null;
+  const allRows = display?.rows || [];
+  const displayTotals = display?.totals || data?.totals;
   const visibleRows = hideEmptyHours
     ? allRows.filter((r) => r.jumlah_masuk > 0 || r.jumlah_keluar > 0)
     : allRows;
+  const jumlahMax = jumlahMaxima(allRows, cutoffHour);
 
-  // Hitung nilai maksimum per kolom (dari seluruh jam pada tanggal terpilih) untuk skala warna heatmap.
-  const colMax = {};
-  if (data?.locations) {
-    for (const loc of data.locations) {
-      let maxIn = 0;
-      let maxOut = 0;
-      for (const r of allRows) {
-        const v = r.values[loc.key];
-        if (v) {
-          if (v.masuk > maxIn) maxIn = v.masuk;
-          if (v.keluar > maxOut) maxOut = v.keluar;
+  function fileBase() {
+    return `laphar-traffic-${data.date}`;
+  }
+
+  function handleExportCsv() {
+    if (!data) return;
+    const { header1, header2, body, total } = buildMatrix({ ...data, totals: displayTotals }, visibleRows);
+    const escape = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    const totalCsv = total.map((value, idx) => (idx === 0 ? value : fmtComma(value)));
+    const csv = [header1, header2, ...body, totalCsv].map((row) => row.map(escape).join(",")).join("\r\n");
+    downloadBlob(`${fileBase()}.csv`, new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" }));
+  }
+
+  async function handleExportExcel() {
+    if (!data || !displayTotals) return;
+    const { header1, header2, body, total } = buildMatrix(
+      { ...data, totals: displayTotals },
+      visibleRows
+    );
+    const title = reportTitle(data.date, jenisKendaraan);
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("Laphar Traffic per-jam");
+    const colCount = header1.length;
+    const paint = (cell, fill, font = "FFFFFF", bold = true, border = THEME.borderHead) => {
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${fill.replace("#", "").toUpperCase()}` } };
+      cell.font = { bold, color: { argb: `FF${font.replace("#", "").toUpperCase()}` }, name: "Calibri", size: 10 };
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      const borderArgb = `FF${border.replace("#", "").toUpperCase()}`;
+      cell.border = {
+        top: { style: "thin", color: { argb: borderArgb } },
+        left: { style: "thin", color: { argb: borderArgb } },
+        bottom: { style: "thin", color: { argb: borderArgb } },
+        right: { style: "thin", color: { argb: borderArgb } },
+      };
+    };
+    const paintValue = (cell, value, pending, bold = false) => {
+      const style = valueStyle(value, pending);
+      paint(cell, style.backgroundColor, style.color, bold || (Number(value) === 0 && !pending), THEME.borderBody);
+    };
+    const paintJumlah = (cell, value, max, kind, pending) => {
+      const style = jumlahStyle(value, max, kind, pending);
+      paint(cell, style.backgroundColor, style.color, true, THEME.borderBody);
+    };
+
+    sheet.mergeCells(1, 1, 1, colCount);
+    sheet.getCell(1, 1).value = title;
+    paint(sheet.getCell(1, 1), THEME.title);
+    sheet.mergeCells(2, 1, 2, colCount);
+    sheet.getCell(2, 1).value = `TANGGAL: ${formatDateIndonesian(data.date)}`;
+    paint(sheet.getCell(2, 1), THEME.date);
+
+    sheet.mergeCells(3, 1, 4, 1);
+    sheet.getCell(3, 1).value = "Jam";
+    paint(sheet.getCell(3, 1), THEME.jamHead);
+    paint(sheet.getCell(4, 1), THEME.jamHead);
+    data.locations.forEach((loc, idx) => {
+      const c = 2 + idx * 2;
+      sheet.mergeCells(3, c, 3, c + 1);
+      sheet.getCell(3, c).value = loc.label;
+      paint(sheet.getCell(3, c), locHeadColor(idx));
+      paint(sheet.getCell(3, c + 1), locHeadColor(idx));
+      sheet.getCell(4, c).value = "Masuk";
+      sheet.getCell(4, c + 1).value = "Keluar";
+      paint(sheet.getCell(4, c), THEME.masukHead, THEME.masukHeadText);
+      paint(sheet.getCell(4, c + 1), THEME.keluarHead, THEME.keluarHeadText);
+    });
+    sheet.mergeCells(3, colCount - 1, 4, colCount - 1);
+    sheet.mergeCells(3, colCount, 4, colCount);
+    sheet.getCell(3, colCount - 1).value = "JUMLAH MASUK";
+    sheet.getCell(3, colCount).value = "JUMLAH KELUAR";
+    paint(sheet.getCell(3, colCount - 1), THEME.jumlahMasuk);
+    paint(sheet.getCell(4, colCount - 1), THEME.jumlahMasuk);
+    paint(sheet.getCell(3, colCount), THEME.jumlahKeluar);
+    paint(sheet.getCell(4, colCount), THEME.jumlahKeluar);
+
+    body.forEach((row, rowIdx) => {
+      const excelRow = sheet.getRow(5 + rowIdx);
+      const pending = (visibleRows[rowIdx]?.hour ?? 0) > cutoffHour;
+      row.forEach((value, colIdx) => {
+        const cell = excelRow.getCell(colIdx + 1);
+        cell.value = value;
+        if (colIdx === 0) {
+          paint(cell, THEME.sidebar, THEME.sidebarText, true, THEME.borderBody);
+          return;
         }
-      }
-      colMax[loc.key] = { masuk: maxIn, keluar: maxOut };
+        if (colIdx === colCount - 2) {
+          paintJumlah(cell, value, jumlahMax.masuk, "masuk", pending);
+          return;
+        }
+        if (colIdx === colCount - 1) {
+          paintJumlah(cell, value, jumlahMax.keluar, "keluar", pending);
+          return;
+        }
+        paintValue(cell, value, pending);
+      });
+    });
+
+    const totalRow = sheet.getRow(5 + body.length);
+    total.forEach((value, colIdx) => {
+      const cell = totalRow.getCell(colIdx + 1);
+      cell.value = colIdx === 0 ? value : fmtComma(value);
+      if (colIdx === 0) paint(cell, THEME.footerJam);
+      else if (colIdx === colCount - 2) paint(cell, THEME.jumlahMasuk);
+      else if (colIdx === colCount - 1) paint(cell, THEME.jumlahKeluar);
+      else paint(cell, THEME.footerTotal);
+    });
+
+    sheet.columns.forEach((col, idx) => {
+      col.width = idx === 0 ? 16 : 12;
+    });
+    const buffer = await book.xlsx.writeBuffer();
+    downloadBlob(
+      `${fileBase()}.xlsx`,
+      new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
+    );
+  }
+
+  function tableHtml() {
+    const node = tableRef.current;
+    if (!node) return "";
+    const clone = node.cloneNode(true);
+    const sourceNodes = [node, ...node.querySelectorAll("*")];
+    const cloneNodes = [clone, ...clone.querySelectorAll("*")];
+    sourceNodes.forEach((el, idx) => {
+      const cs = getComputedStyle(el);
+      const target = cloneNodes[idx];
+      target.setAttribute(
+        "style",
+        [
+          `background:${cs.backgroundColor}`,
+          `color:${cs.color}`,
+          `font-weight:${cs.fontWeight}`,
+          `text-align:${cs.textAlign}`,
+          `border:1px solid ${cs.borderTopColor}`,
+          `padding:${cs.paddingTop} ${cs.paddingRight} ${cs.paddingBottom} ${cs.paddingLeft}`,
+          "border-collapse:collapse",
+        ].join(";")
+      );
+    });
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${reportTitle(
+      data.date,
+      jenisKendaraan
+    )}</title></head><body>${clone.outerHTML}</body></html>`;
+  }
+
+  function handleExportWord() {
+    if (!data || !tableRef.current) return;
+    const html = tableHtml();
+    downloadBlob(`${fileBase()}.doc`, new Blob(["\uFEFF" + html], { type: "application/msword" }));
+  }
+
+  async function captureTable() {
+    if (!tableRef.current) throw new Error("Tabel belum siap diunduh");
+    return html2canvas(tableRef.current, {
+      backgroundColor: "#ffffff",
+      scale: 2,
+      useCORS: true,
+    });
+  }
+
+  async function handleExportImage(kind) {
+    if (!data) return;
+    setExporting(kind);
+    setError("");
+    try {
+      const canvas = await captureTable();
+      const mime = kind === "jpg" ? "image/jpeg" : "image/png";
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, 0.95));
+      if (!blob) throw new Error("Gagal membuat gambar");
+      downloadBlob(`${fileBase()}.${kind}`, blob);
+    } catch (err) {
+      setError(err.message || "Gagal mengunduh gambar");
+    } finally {
+      setExporting("");
     }
   }
-  const maxJumlahMasuk = allRows.reduce((m, r) => (r.jumlah_masuk > m ? r.jumlah_masuk : m), 0);
-  const maxJumlahKeluar = allRows.reduce((m, r) => (r.jumlah_keluar > m ? r.jumlah_keluar : m), 0);
+
+  async function handleExportPdf() {
+    if (!data) return;
+    setExporting("pdf");
+    setError("");
+    try {
+      const canvas = await captureTable();
+      const img = canvas.toDataURL("image/jpeg", 0.95);
+      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a3" });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const margin = 6;
+      const maxW = pageW - margin * 2;
+      const maxH = pageH - margin * 2;
+      const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+      const w = canvas.width * ratio;
+      const h = canvas.height * ratio;
+      pdf.addImage(img, "JPEG", (pageW - w) / 2, margin, w, h);
+      pdf.save(`${fileBase()}.pdf`);
+    } catch (err) {
+      setError(err.message || "Gagal mengunduh PDF");
+    } finally {
+      setExporting("");
+    }
+  }
+
+  const exportDisabled = !data || loading || Boolean(exporting);
 
   return (
     <div className="flex flex-col gap-2">
@@ -204,14 +503,6 @@ export default function LapharTrafficPanel() {
           </button>
           <button
             type="button"
-            onClick={handleExportCsv}
-            disabled={!data || loading}
-            className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044] disabled:opacity-50"
-          >
-            Export CSV
-          </button>
-          <button
-            type="button"
             onClick={() => load(date, jenisKendaraan)}
             disabled={loading}
             className="h-8 px-3 rounded bg-[#2f6fed] text-xs font-semibold text-white hover:bg-[#3d7eff] disabled:opacity-50"
@@ -221,53 +512,56 @@ export default function LapharTrafficPanel() {
         </div>
       </div>
 
+      <div className="panel p-2 flex items-center gap-1.5 flex-wrap">
+        <span className="text-[11px] text-[#8b97a8] mr-1">Download</span>
+        {[
+          ["csv", "CSV", handleExportCsv],
+          ["xlsx", "Excel", handleExportExcel],
+          ["doc", "Word", handleExportWord],
+          ["pdf", "PDF", handleExportPdf],
+          ["jpg", "JPG", () => handleExportImage("jpg")],
+          ["png", "PNG", () => handleExportImage("png")],
+        ].map(([key, label, action]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={action}
+            disabled={exportDisabled}
+            className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044] disabled:opacity-50"
+          >
+            {exporting === key || (exporting === "jpg" && key === "jpg") || (exporting === "png" && key === "png")
+              ? "Menyiapkan..."
+              : label}
+          </button>
+        ))}
+      </div>
+
       {error && (
         <div className="panel p-3 border-red-500/40 bg-red-500/10 text-xs text-red-300">{error}</div>
       )}
 
       <div className="panel p-2 overflow-hidden">
-        {data && (
-          <div className="flex items-center justify-between gap-2 px-1 pb-2 flex-wrap text-[11px] text-[#8b97a8]">
-            <span>Skala warna kepadatan per kolom (berdasarkan jam terendah s.d. tertinggi):</span>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-3 h-3 rounded-sm border border-slate-400 bg-[#f8fafc] inline-block" />
-                Kosong (0)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-3 h-3 rounded-sm border border-slate-400 bg-[#dcf5e2] inline-block" />
-                Rendah
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-3 h-3 rounded-sm border border-slate-400 bg-[#fef3c7] inline-block" />
-                Sedang
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-3 h-3 rounded-sm border border-slate-400 bg-[#fca5a5] inline-block" />
-                Tertinggi (Jam Sibuk)
-              </span>
-            </div>
-          </div>
-        )}
         {loading && !data ? (
           <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data Laphar Traffic dari SM Jogja...</div>
         ) : data ? (
-          <div className="overflow-x-auto rounded border border-[#3b4a64]">
-            <table className="w-full border-collapse text-center text-[11px] bg-white text-slate-900">
+          <div className="overflow-x-auto rounded border border-[#203864]">
+            <table
+              ref={tableRef}
+              className="w-full border-collapse text-center text-[11px] bg-white text-slate-900"
+            >
               <thead>
                 <tr>
                   <th
                     colSpan={data.locations.length * 2 + 3}
-                    className="bg-[#1b3668] text-white font-bold text-sm tracking-wide py-2 px-3 border-b border-[#34548f]"
+                    className="bg-[#203864] text-white font-bold text-[13px] tracking-wide py-2 px-3"
                   >
-                    HASIL COUNTING TRAFFIC CCTV SMART PROVINCE BATAS PROVINSI DIY-JAWA TENGAH
-                    {jenisKendaraan ? ` (${jenisKendaraan})` : ""}
+                    {reportTitle(data.date, jenisKendaraan)}
                   </th>
                 </tr>
                 <tr>
                   <th
                     colSpan={data.locations.length * 2 + 3}
-                    className="bg-[#234580] text-white font-bold text-xs py-1 px-3 border-b border-[#34548f]"
+                    className="bg-[#2F5597] text-white font-bold text-xs py-1 px-3"
                   >
                     TANGGAL: {formatDateIndonesian(data.date)}
                   </th>
@@ -275,22 +569,23 @@ export default function LapharTrafficPanel() {
                 <tr>
                   <th
                     rowSpan={2}
-                    className="bg-[#1f4178] text-white font-bold px-2.5 py-2 border border-[#4a6491] whitespace-nowrap"
+                    className="bg-[#203864] text-white font-bold px-2.5 py-2 border border-[#8FA4C4] whitespace-nowrap"
                   >
                     Jam
                   </th>
-                  {data.locations.map((loc) => (
+                  {data.locations.map((loc, idx) => (
                     <th
                       key={loc.key}
                       colSpan={2}
-                      className="bg-[#244c8a] text-white font-bold px-2 py-1.5 border border-[#4a6491] leading-tight min-w-[110px]"
+                      style={{ backgroundColor: locHeadColor(idx) }}
+                      className="text-white font-bold px-2 py-1.5 border border-[#8FA4C4] leading-tight min-w-[108px]"
                     >
                       {loc.label}
                     </th>
                   ))}
                   <th
                     rowSpan={2}
-                    className="bg-[#4b8329] text-white font-bold px-2.5 py-1.5 border border-[#4a6491] whitespace-nowrap"
+                    className="bg-[#2D7E32] text-white font-bold px-2 py-1.5 border border-[#8FA4C4] whitespace-nowrap"
                   >
                     JUMLAH
                     <br />
@@ -298,7 +593,7 @@ export default function LapharTrafficPanel() {
                   </th>
                   <th
                     rowSpan={2}
-                    className="bg-[#b45309] text-white font-bold px-2.5 py-1.5 border border-[#4a6491] whitespace-nowrap"
+                    className="bg-[#C65A11] text-white font-bold px-2 py-1.5 border border-[#8FA4C4] whitespace-nowrap"
                   >
                     JUMLAH
                     <br />
@@ -322,66 +617,46 @@ export default function LapharTrafficPanel() {
                     </td>
                   </tr>
                 ) : (
-                  visibleRows.map((row, idx) => (
-                    <tr
-                      key={row.hour}
-                      className={idx % 2 === 0 ? "bg-white hover:brightness-95" : "bg-[#f3f5f9] hover:brightness-95"}
-                    >
-                      <td className="px-2.5 py-1 border border-slate-300 font-semibold text-slate-700 whitespace-nowrap bg-[#e9edf4]">
+                  visibleRows.map((row) => {
+                    const pending = row.hour > cutoffHour;
+                    return (
+                    <tr key={row.hour} className="bg-white">
+                      <td className="px-2 py-0.5 border border-[#B7C3D6] font-semibold text-[#203864] whitespace-nowrap bg-[#EEF1F6]">
                         {row.jam}
                       </td>
                       {data.locations.map((loc) => {
                         const cell = row.values[loc.key] || { masuk: 0, keluar: 0 };
-                        const maxCell = colMax[loc.key] || { masuk: 0, keluar: 0 };
-                        return (
-                          <LocCells
-                            key={loc.key}
-                            masuk={cell.masuk}
-                            keluar={cell.keluar}
-                            maxMasuk={maxCell.masuk}
-                            maxKeluar={maxCell.keluar}
-                          />
-                        );
+                        return <LocCells key={loc.key} masuk={cell.masuk} keluar={cell.keluar} pending={pending} />;
                       })}
                       <td
-                        style={{ backgroundColor: heatBg(row.jumlah_masuk, maxJumlahMasuk, "masuk") || "#f8fafc" }}
-                        className={`px-2.5 py-1 border border-slate-300 font-bold tabular-nums ${
-                          row.jumlah_masuk === 0 ? "text-slate-400" : "text-[#1f4e0e]"
-                        }`}
+                        style={jumlahStyle(row.jumlah_masuk, jumlahMax.masuk, "masuk", pending)}
+                        className="px-2 py-0.5 border border-[#B7C3D6] font-bold tabular-nums"
                       >
                         {fmtNum(row.jumlah_masuk)}
                       </td>
                       <td
-                        style={{ backgroundColor: heatBg(row.jumlah_keluar, maxJumlahKeluar, "keluar") || "#f8fafc" }}
-                        className={`px-2.5 py-1 border border-slate-300 font-bold tabular-nums ${
-                          row.jumlah_keluar === 0 ? "text-slate-400" : "text-[#7c3404]"
-                        }`}
+                        style={jumlahStyle(row.jumlah_keluar, jumlahMax.keluar, "keluar", pending)}
+                        className="px-2 py-0.5 border border-[#B7C3D6] font-bold tabular-nums"
                       >
                         {fmtNum(row.jumlah_keluar)}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
               <tfoot>
-                <tr className="bg-[#dce4f2] font-bold text-slate-900">
-                  <td className="px-2.5 py-1.5 border border-slate-400 whitespace-nowrap">TOTAL</td>
+                <tr className="font-bold text-white">
+                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap">KESELURUHAN</td>
                   {data.locations.map((loc) => {
-                    const tot = data.totals.by_location[loc.key] || { masuk: 0, keluar: 0 };
-                    return (
-                      <LocCells
-                        key={loc.key}
-                        masuk={tot.masuk}
-                        keluar={tot.keluar}
-                        isTotal
-                      />
-                    );
+                    const tot = displayTotals.by_location[loc.key] || { masuk: 0, keluar: 0 };
+                    return <LocCells key={loc.key} masuk={tot.masuk} keluar={tot.keluar} isTotal />;
                   })}
-                  <td className="px-2.5 py-1.5 border border-slate-400 bg-[#c6e0b4] text-[#1f4e0e] tabular-nums">
-                    {fmtNum(data.totals.jumlah_masuk)}
+                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#2D7E32] tabular-nums">
+                    {fmtComma(displayTotals.jumlah_masuk)}
                   </td>
-                  <td className="px-2.5 py-1.5 border border-slate-400 bg-[#f8cbad] text-[#7c3404] tabular-nums">
-                    {fmtNum(data.totals.jumlah_keluar)}
+                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#C65A11] tabular-nums">
+                    {fmtComma(displayTotals.jumlah_keluar)}
                   </td>
                 </tr>
               </tfoot>
@@ -389,6 +664,7 @@ export default function LapharTrafficPanel() {
           </div>
         ) : null}
       </div>
+
 
       {showCctvList && data?.locations && (
         <div className="panel p-3">
@@ -412,7 +688,7 @@ export default function LapharTrafficPanel() {
               </thead>
               <tbody className="divide-y divide-[#1d2430]">
                 {data.locations.map((loc, idx) => {
-                  const tot = data.totals.by_location[loc.key] || { masuk: 0, keluar: 0 };
+                  const tot = displayTotals.by_location[loc.key] || { masuk: 0, keluar: 0 };
                   return (
                     <tr key={loc.key} className="hover:bg-[#141922]">
                       <td className="px-3 py-1.5 font-mono text-[#6d788a]">{idx + 1}</td>
@@ -442,50 +718,40 @@ function SubHeaders({ loc }) {
     <>
       <th
         title={`Masuk: ${loc.in_nama}`}
-        className="bg-[#d9e2f3] text-slate-800 font-semibold px-2 py-1 border border-[#4a6491] text-[10px] leading-tight"
+        className="bg-[#DCEAF7] text-[#203864] font-semibold px-2 py-1 border border-[#8FA4C4] text-[10px]"
       >
-        <div>Masuk</div>
-        <div className="font-mono text-[9px] text-slate-600 font-normal">{loc.in_code}</div>
+        Masuk
       </th>
       <th
         title={`Keluar: ${loc.out_nama}`}
-        className="bg-[#fce4d6] text-slate-800 font-semibold px-2 py-1 border border-[#4a6491] text-[10px] leading-tight"
+        className="bg-[#FCE5D7] text-[#7C3404] font-semibold px-2 py-1 border border-[#8FA4C4] text-[10px]"
       >
-        <div>Keluar</div>
-        <div className="font-mono text-[9px] text-slate-600 font-normal">{loc.out_code}</div>
+        Keluar
       </th>
     </>
   );
 }
 
-function LocCells({ masuk, keluar, maxMasuk = 0, maxKeluar = 0, isTotal = false }) {
+function LocCells({ masuk, keluar, isTotal = false, pending = false }) {
   if (isTotal) {
     return (
       <>
-        <td className="px-2 py-1.5 border border-slate-400 tabular-nums">{fmtNum(masuk)}</td>
-        <td className="px-2 py-1.5 border border-slate-400 tabular-nums">{fmtNum(keluar)}</td>
+        <td className="px-1.5 py-1.5 border border-[#8FA4C4] bg-[#305599] text-white tabular-nums">{fmtComma(masuk)}</td>
+        <td className="px-1.5 py-1.5 border border-[#8FA4C4] bg-[#305599] text-white tabular-nums">{fmtComma(keluar)}</td>
       </>
     );
   }
-  const bgIn = heatBg(masuk, maxMasuk);
-  const bgOut = heatBg(keluar, maxKeluar);
-  const peakIn = maxMasuk > 0 && masuk === maxMasuk;
-  const peakOut = maxKeluar > 0 && keluar === maxKeluar;
   return (
     <>
       <td
-        style={bgIn ? { backgroundColor: bgIn } : { backgroundColor: "#f8fafc" }}
-        className={`px-2 py-1 border border-slate-300 tabular-nums ${
-          masuk === 0 ? "text-slate-400" : peakIn ? "font-bold text-slate-950" : "text-slate-900"
-        }`}
+        style={valueStyle(masuk, pending)}
+        className="px-1.5 py-0.5 border border-[#B7C3D6] tabular-nums"
       >
         {fmtNum(masuk)}
       </td>
       <td
-        style={bgOut ? { backgroundColor: bgOut } : { backgroundColor: "#f8fafc" }}
-        className={`px-2 py-1 border border-slate-300 tabular-nums ${
-          keluar === 0 ? "text-slate-400" : peakOut ? "font-bold text-slate-950" : "text-slate-900"
-        }`}
+        style={valueStyle(keluar, pending)}
+        className="px-1.5 py-0.5 border border-[#B7C3D6] tabular-nums"
       >
         {fmtNum(keluar)}
       </td>
