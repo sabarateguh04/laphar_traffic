@@ -251,7 +251,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
               : tab === "laphar_api"
               ? "Dokumentasi & contoh JSON API Laphar Traffic untuk integrasi pihak lain"
               : tab === "people"
-              ? "Counting People Mobility per jam & gender (summary_human_body)"
+              ? "Laporan counting Operasi Lilin dan rekap People Mobility per jam"
               : tab === "people_api"
               ? "Dokumentasi & contoh JSON API People Mobility untuk integrasi pihak lain"
               : tab === "sm_analitik"

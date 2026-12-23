@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getPeopleMobility, getPeopleMobilitySources } from "../services/api.js";
+import { getPeopleCountingReport, getPeopleMobility, getPeopleMobilitySources } from "../services/api.js";
 
 function todayLocalIso() {
   const d = new Date();
@@ -131,6 +131,10 @@ export default function PeopleMobilityApiPanel() {
   const [sourcesLoading, setSourcesLoading] = useState(true);
   const [sourcesError, setSourcesError] = useState("");
 
+  const [reportData, setReportData] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
+
   async function copyText(text, key) {
     let ok = false;
     try {
@@ -185,6 +189,19 @@ export default function PeopleMobilityApiPanel() {
       setCountingError(err.message || "Gagal mengambil respon API People Mobility");
     } finally {
       setCountingLoading(false);
+    }
+  }
+
+  async function fetchReport(targetDate = date) {
+    setReportLoading(true);
+    setReportError("");
+    try {
+      const res = await getPeopleCountingReport({ date: targetDate });
+      setReportData(res);
+    } catch (err) {
+      setReportError(err.message || "Gagal mengambil laporan counting");
+    } finally {
+      setReportLoading(false);
     }
   }
 
@@ -463,6 +480,64 @@ for loc in mobility["locations"]:
               </p>
             </div>
           </div>
+        </div>
+
+        <div className="p-3 rounded border border-teal-500/40 bg-[#0e1218]">
+          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+            <span className="px-1.5 py-0.5 rounded bg-teal-500/20 border border-teal-500/50 text-teal-200 font-mono text-[10px] font-bold">
+              LAPORAN
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
+              GET
+            </span>
+            <code className="text-xs font-mono text-[#e7edf5]">/api/integrations/people-mobility/counting-report</code>
+          </div>
+          <div className="text-xs font-semibold text-white mb-0.5">Laporan Counting Operasi Lilin</div>
+          <p className="text-[11px] text-[#8b97a8] leading-relaxed mb-2">
+            Parameter opsional <code className="text-[#c5d0dc]">date</code> (YYYY-MM-DD). Respon sudah dikelompokkan ke 6 kolom
+            laporan: Malioboro, St. Yogyakarta, St. Lempuyangan, Bandara YIA keberangkatan, Bandara YIA kedatangan, dan
+            Terminal Giwangan. Tiap jam berisi <code className="text-[#c5d0dc]">pria</code> dan <code className="text-[#c5d0dc]">wanita</code>{" "}
+            (null jika jam belum ada data). Juga ada <code className="text-[#c5d0dc]">jumlah</code>,{" "}
+            <code className="text-[#c5d0dc]">total_keseluruhan</code>, <code className="text-[#c5d0dc]">hari_ke</code>, dan{" "}
+            <code className="text-[#c5d0dc]">title</code>.
+          </p>
+          <div className="flex items-center gap-2 flex-wrap">
+            <code className="text-[11px] font-mono text-emerald-300 break-all">
+              {baseUrl}/api/integrations/people-mobility/counting-report?date={date}
+            </code>
+            <button
+              type="button"
+              onClick={() => fetchReport(date)}
+              disabled={reportLoading}
+              className="h-7 px-2 rounded bg-[#0f766e] text-[11px] font-semibold text-white disabled:opacity-50"
+            >
+              {reportLoading ? "Memuat..." : "Uji laporan"}
+            </button>
+          </div>
+          {reportError && <div className="mt-2 text-[11px] text-red-300">{reportError}</div>}
+          {reportData && (
+            <pre className="mt-2 max-h-56 overflow-auto text-[10px] leading-relaxed font-mono text-[#d7dee8] bg-[#141922] border border-[#2a3240] rounded p-2">
+              {JSON.stringify(
+                {
+                  title: reportData.title,
+                  date: reportData.date,
+                  tanggal_label: reportData.tanggal_label,
+                  hari_ke: reportData.hari_ke,
+                  locations: reportData.locations?.map((loc) => ({
+                    key: loc.key,
+                    label: loc.label,
+                    cctv_count: loc.cctv_count,
+                  })),
+                  jumlah: reportData.jumlah,
+                  total_keseluruhan: reportData.total_keseluruhan,
+                  grand_total: reportData.grand_total,
+                  sample_row: reportData.rows?.[0],
+                },
+                null,
+                2
+              )}
+            </pre>
+          )}
         </div>
       </div>
 

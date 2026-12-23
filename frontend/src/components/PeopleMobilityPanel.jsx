@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { getPeopleMobility } from "../services/api.js";
+import { Fragment, useEffect, useState } from "react";
+import { getPeopleCountingReport, getPeopleMobility } from "../services/api.js";
 
 function todayLocalIso() {
   const d = new Date();
@@ -19,6 +19,26 @@ function formatDateIndonesian(iso) {
 
 function fmtNum(n) {
   return new Intl.NumberFormat("en-US").format(n || 0);
+}
+
+function fmtId(n) {
+  return new Intl.NumberFormat("id-ID").format(n || 0);
+}
+
+function CountingCell({ value, emphasize = false }) {
+  if (value == null) {
+    return <td className="px-1.5 py-0.5 border border-[#c5d0dc] bg-white min-w-[72px]" />;
+  }
+  const zero = Number(value) === 0;
+  return (
+    <td
+      className={`px-1.5 py-0.5 border border-[#c5d0dc] tabular-nums min-w-[72px] ${
+        zero ? "bg-[#ff4d4d] text-black font-semibold" : emphasize ? "font-bold text-slate-900" : "text-slate-900"
+      }`}
+    >
+      {zero ? "0" : fmtId(value)}
+    </td>
+  );
 }
 
 function fmtPct(part, total) {
@@ -57,7 +77,138 @@ function heatBg(val, max, palette = "traffic") {
   )})`;
 }
 
-/** Sub-menu "People Mobility" — Mode Ringkas (24 Jam × Gender + per CCTV) & Matriks Top 5/10/Semua. */
+function CountingReportView({ report, loading }) {
+  if (loading && !report) {
+    return (
+      <div className="panel p-6 text-center text-xs text-[#8b97a8]">
+        Memuat laporan counting People CCTV...
+      </div>
+    );
+  }
+  if (!report) return null;
+
+  const colSpan = 1 + report.locations.length * 2;
+
+  return (
+    <div className="panel p-2 overflow-hidden">
+      <div className="overflow-x-auto rounded border border-[#1e3a5f]">
+        <table className="w-full border-collapse text-center text-[11px] bg-white text-slate-900">
+          <thead>
+            <tr>
+              <th colSpan={colSpan} className="bg-[#16325c] text-white font-bold text-[13px] tracking-wide py-2 px-3">
+                {report.title}
+              </th>
+            </tr>
+            <tr>
+              <th colSpan={colSpan} className="bg-[#1d4e89] text-white font-bold text-xs py-1 px-3">
+                TANGGAL: {report.tanggal_label}
+              </th>
+            </tr>
+            <tr>
+              <th
+                rowSpan={2}
+                className="bg-[#1e3a8a] text-white font-bold px-2 py-2 border border-[#16325c] whitespace-nowrap w-28"
+              >
+                Jam
+              </th>
+              {report.locations.map((loc) => (
+                <th
+                  key={loc.key}
+                  colSpan={2}
+                  title={
+                    loc.channels?.length
+                      ? `${loc.cctv_count} CCTV\n${loc.channels.join("\n")}`
+                      : loc.match
+                  }
+                  style={{ backgroundColor: loc.color }}
+                  className="text-white font-bold px-2 py-1.5 border border-[#16325c] leading-tight min-w-[150px]"
+                >
+                  {loc.label}
+                  <div className="font-normal text-[9px] text-white/80 mt-0.5">
+                    {loc.cctv_count} CCTV
+                  </div>
+                </th>
+              ))}
+            </tr>
+            <tr>
+              {report.locations.map((loc) => (
+                <Fragment key={loc.key}>
+                  <th
+                    style={{ backgroundColor: loc.sub_color }}
+                    className="text-white font-bold px-2 py-1 border border-[#16325c]"
+                  >
+                    PRIA
+                  </th>
+                  <th
+                    style={{ backgroundColor: loc.sub_color }}
+                    className="text-white font-bold px-2 py-1 border border-[#16325c]"
+                  >
+                    WANITA
+                  </th>
+                </Fragment>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {report.rows.map((row, idx) => (
+              <tr key={row.hour} className={idx % 2 === 0 ? "bg-white" : "bg-[#f4f7fb]"}>
+                <td className="px-2 py-0.5 border border-[#c5d0dc] font-semibold text-slate-700 whitespace-nowrap bg-[#e7eef8]">
+                  {row.jam}
+                </td>
+                {report.locations.map((loc) => {
+                  const cell = row.values[loc.key] || {};
+                  return (
+                    <Fragment key={loc.key}>
+                      <CountingCell value={cell.pria} />
+                      <CountingCell value={cell.wanita} />
+                    </Fragment>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td className="px-2 py-1.5 border border-[#16325c] bg-[#1e3a8a] text-white font-bold whitespace-nowrap">
+                JUMLAH
+              </td>
+              {report.locations.map((loc) => {
+                const j = report.jumlah[loc.key] || { pria: 0, wanita: 0 };
+                return (
+                  <Fragment key={loc.key}>
+                    <CountingCell value={j.pria} emphasize />
+                    <CountingCell value={j.wanita} emphasize />
+                  </Fragment>
+                );
+              })}
+            </tr>
+            <tr>
+              <td className="px-2 py-1.5 border border-[#166534] bg-[#15803d] text-white font-bold whitespace-nowrap">
+                TOTAL KESELURUHAN
+              </td>
+              {report.locations.map((loc) => (
+                <td
+                  key={loc.key}
+                  colSpan={2}
+                  className="px-2 py-1.5 border border-[#166534] bg-[#22c55e] text-white font-bold tabular-nums"
+                >
+                  {fmtId(report.total_keseluruhan[loc.key])}
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {report.unmapped_related?.length > 0 && (
+        <div className="mt-2 px-1 text-[11px] text-amber-200/90">
+          CCTV terkait yang belum masuk kolom: {report.unmapped_related.join(", ")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Sub-menu "People Mobility" — Laporan counting Operasi Lilin, mode ringkas, dan matriks CCTV. */
 export default function PeopleMobilityPanel() {
   const [date, setDate] = useState(todayLocalIso);
   const [gender, setGender] = useState("");
@@ -65,12 +216,15 @@ export default function PeopleMobilityPanel() {
   const [cctvFilter, setCctvFilter] = useState("");
   const [hideEmptyHours, setHideEmptyHours] = useState(false);
 
-  const [viewMode, setViewMode] = useState("summary"); // "summary" | "matrix"
+  const [viewMode, setViewMode] = useState("laporan"); // "laporan" | "summary" | "matrix"
+  const [report, setReport] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
   const [matrixLimit, setMatrixLimit] = useState("10"); // "5" | "10" | "all"
   const [selectedCctvKey, setSelectedCctvKey] = useState("");
 
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   async function load(targetDate = date, targetGender = gender, targetCategory = category) {
@@ -90,10 +244,30 @@ export default function PeopleMobilityPanel() {
     }
   }
 
+  async function loadReport(targetDate = date) {
+    setReportLoading(true);
+    setReportError("");
+    try {
+      const res = await getPeopleCountingReport({ date: targetDate });
+      setReport(res);
+    } catch (err) {
+      setReportError(err.message || "Gagal memuat laporan counting");
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
   useEffect(() => {
+    if (viewMode === "laporan") return;
     load(date, gender, category);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date, gender, category]);
+  }, [date, gender, category, viewMode]);
+
+  useEffect(() => {
+    if (viewMode !== "laporan") return;
+    loadReport(date);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date, viewMode]);
 
   const allLocations = data?.locations || [];
   const allRows = data?.rows || [];
@@ -234,7 +408,42 @@ export default function PeopleMobilityPanel() {
   const grandAllTotal = data?.totals?.jumlah_total ?? 0;
   const displayScopeTotals = viewMode === "summary" ? summaryTotals : filteredTotals;
 
+  function handleExportReportCsv() {
+    if (!report) return;
+    const header = ["Jam"];
+    for (const loc of report.locations) {
+      header.push(`${loc.label} PRIA`, `${loc.label} WANITA`);
+    }
+    const body = report.rows.map((row) => {
+      const cells = [row.jam];
+      for (const loc of report.locations) {
+        const v = row.values[loc.key] || {};
+        cells.push(v.pria == null ? "" : v.pria, v.wanita == null ? "" : v.wanita);
+      }
+      return cells;
+    });
+    const jumlah = ["JUMLAH"];
+    const total = ["TOTAL KESELURUHAN"];
+    for (const loc of report.locations) {
+      jumlah.push(report.jumlah[loc.key]?.pria ?? 0, report.jumlah[loc.key]?.wanita ?? 0);
+      total.push(report.total_keseluruhan[loc.key] ?? 0, "");
+    }
+    const escape = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = [header, ...body, jumlah, total].map((row) => row.map(escape).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `counting-people-${report.date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function handleExportCsv() {
+    if (viewMode === "laporan") {
+      handleExportReportCsv();
+      return;
+    }
     if (!data) return;
     const csvLocations = filteredLocations;
     const csvRawRows =
@@ -299,6 +508,8 @@ export default function PeopleMobilityPanel() {
             />
           </div>
 
+          {viewMode !== "laporan" && (
+          <>
           <div>
             <label className="block text-[11px] text-[#8b97a8] mb-1">Gender</label>
             <select
@@ -372,10 +583,15 @@ export default function PeopleMobilityPanel() {
             />
             Sembunyikan jam kosong (0)
           </label>
+          </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <div className="seg">
+            <button type="button" data-on={viewMode === "laporan"} onClick={() => setViewMode("laporan")}>
+              Laporan Counting
+            </button>
             <button type="button" data-on={viewMode === "summary"} onClick={() => setViewMode("summary")}>
               Ringkas
             </button>
@@ -400,23 +616,34 @@ export default function PeopleMobilityPanel() {
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={!data || loading}
+            disabled={viewMode === "laporan" ? !report || reportLoading : !data || loading}
             className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044] disabled:opacity-50"
           >
             Export CSV
           </button>
           <button
             type="button"
-            onClick={() => load(date, gender, category)}
-            disabled={loading}
+            onClick={() => (viewMode === "laporan" ? loadReport(date) : load(date, gender, category))}
+            disabled={viewMode === "laporan" ? reportLoading : loading}
             className="h-8 px-3 rounded bg-[#2f6fed] text-xs font-semibold text-white hover:bg-[#3d7eff] disabled:opacity-50"
           >
-            {loading ? "Memuat..." : "Refresh"}
+            {(viewMode === "laporan" ? reportLoading : loading) ? "Memuat..." : "Refresh"}
           </button>
         </div>
       </div>
 
-      {data && (
+      {viewMode === "laporan" && report && (
+        <div className="flex items-center justify-between gap-2 px-1 flex-wrap text-[11px] text-[#8b97a8]">
+          <span>
+            Sumber: <span className="font-mono text-[#c5d0dc]">{report.server_name}</span> /{" "}
+            <span className="font-mono text-[#c5d0dc]">{report.db_name}.{report.table_name}</span> ({report.latency_ms} ms)
+            {report.hari_ke ? ` · Hari ke-${report.hari_ke} sejak ${report.operasi_mulai}` : ""}
+          </span>
+          <span>Sel kosong = jam belum ada data. Angka 0 merah = jam sudah terhitung, lokasi tersebut nol.</span>
+        </div>
+      )}
+
+      {viewMode !== "laporan" && data && (
         <div className="flex items-center justify-between gap-2 px-1 flex-wrap text-[11px] text-[#8b97a8]">
           <span>
             Sumber: <span className="font-mono text-[#c5d0dc]">{data.server_name}</span> /{" "}
@@ -458,12 +685,18 @@ export default function PeopleMobilityPanel() {
         </div>
       )}
 
-      {error && (
-        <div className="panel p-3 border-red-500/40 bg-red-500/10 text-xs text-red-300">{error}</div>
+      {(viewMode === "laporan" ? reportError : error) && (
+        <div className="panel p-3 border-red-500/40 bg-red-500/10 text-xs text-red-300">
+          {viewMode === "laporan" ? reportError : error}
+        </div>
       )}
 
+      {viewMode === "laporan" ? (
+        <CountingReportView report={report} loading={reportLoading} />
+      ) : null}
+
       {/* 4 Kartu KPI */}
-      {data && (
+      {viewMode !== "laporan" && data && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           <div className="panel p-3">
             <div className="text-[10px] uppercase tracking-wider text-[#8b97a8] font-semibold">
@@ -522,7 +755,7 @@ export default function PeopleMobilityPanel() {
         </div>
       )}
 
-      {loading && !data ? (
+      {viewMode !== "laporan" && loading && !data ? (
         <div className="panel p-6 text-center text-xs text-[#8b97a8]">
           Memuat data People Mobility dari SM Jogja (summary_human_body)...
         </div>

@@ -70,6 +70,12 @@ export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
   return request(`/integrations/people-mobility${qs ? `?${qs}` : ""}`);
 };
 export const getPeopleMobilitySources = () => request("/integrations/people-mobility/sources");
+export const getPeopleCountingReport = ({ date } = {}) => {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  const qs = params.toString();
+  return request(`/integrations/people-mobility/counting-report${qs ? `?${qs}` : ""}`);
+};
 
 // ---- SM-ANALITIK (tbl_cctv join tbl_polda & tbl_polres semua source SM-*) ----
 export const getSmAnalitik = ({ serverId } = {}) => {

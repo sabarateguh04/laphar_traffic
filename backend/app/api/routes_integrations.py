@@ -9,6 +9,7 @@ import re
 import shutil
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
@@ -157,20 +158,63 @@ def _find_server(server_id: str) -> dict:
     raise HTTPException(status_code=404, detail="Server integrasi tidak ditemukan")
 
 
+def _close_db(conn) -> None:
+    """Tutup koneksi PostgreSQL segera, termasuk saat query gagal di tengah jalan."""
+    if conn is None:
+        return
+    try:
+        if not conn.closed:
+            conn.close()
+    except Exception:
+        pass
+
+
+@contextmanager
 def _connect(server: dict, dbname: str = "postgres"):
-    return psycopg.connect(
-        host=server["host"],
-        port=server["port"],
-        user=server["user"],
-        password=server["password"],
-        dbname=dbname or "postgres",
-        connect_timeout=5,
-    )
+    """Buka 1 koneksi PostgreSQL dan selalu tutup begitu blok selesai, sukses maupun error."""
+    conn = None
+    try:
+        conn = psycopg.connect(
+            host=server["host"],
+            port=server["port"],
+            user=server["user"],
+            password=server["password"],
+            dbname=dbname or "postgres",
+            connect_timeout=8,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=3,
+        )
+        yield conn
+    finally:
+        _close_db(conn)
+
+
+def _raw_err(exc: Exception) -> str:
+    text = str(exc).strip()
+    return text.splitlines()[0] if text else "Koneksi gagal"
 
 
 def _short_err(exc: Exception) -> str:
-    text = str(exc).strip()
-    return text.splitlines()[0] if text else "Koneksi gagal"
+    text = _raw_err(exc)
+    low = text.lower()
+    if "connection timeout expired" in low or "timeout expired" in low:
+        return "Koneksi database timeout. Server tidak merespons tepat waktu, atau slot koneksi PostgreSQL sedang penuh."
+    if "too many connections" in low or "remaining connection slots" in low or "too many clients" in low:
+        return "Koneksi database penuh (max connections PostgreSQL). Coba lagi beberapa saat."
+    if "connection refused" in low:
+        return "Koneksi database ditolak. Server PostgreSQL tidak dapat dihubungi."
+    if "could not connect" in low or "connection failed" in low:
+        return "Gagal terhubung ke database. Periksa jaringan atau status server PostgreSQL."
+    return text
+
+
+def _public_db_detail(exc: Exception, fallback: str) -> str:
+    mapped = _short_err(exc)
+    if mapped != _raw_err(exc):
+        return mapped
+    return fallback
 
 
 @router.get("/servers", dependencies=[Depends(require_admin)])
@@ -392,8 +436,11 @@ def get_laphar_traffic_sources():
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Public endpoint DB error (laphar sources): %s", _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
+        logger.warning("Public endpoint DB error (laphar sources): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data dari sumber database"),
+        ) from exc
 
     locations_out = []
     for loc in LAPHAR_LOCATIONS:
@@ -485,8 +532,11 @@ def get_laphar_traffic(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Public endpoint DB error (laphar counting): %s", _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
+        logger.warning("Public endpoint DB error (laphar counting): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data dari sumber database"),
+        ) from exc
 
     counts: dict[tuple[int, str], int] = {
         (int(jam), code): int(total or 0) for jam, code, total in agg_rows
@@ -567,6 +617,69 @@ PEOPLE_GENDER_OPTIONS: list[dict[str, str]] = [
     {"code": "2", "label": "Wanita"},
     {"code": "0", "label": "Tidak Teridentifikasi"},
 ]
+# Laporan counting Operasi Lilin — hari ke-1 = 21 Desember 2026 (sesuai lembar counting).
+COUNTING_OPERASI_NAMA = "OPERASI LILIN PROGO"
+COUNTING_OPERASI_MULAI = datetime.date(2026, 12, 21)
+_BULAN_ID = (
+    "",
+    "JANUARI",
+    "FEBRUARI",
+    "MARET",
+    "APRIL",
+    "MEI",
+    "JUNI",
+    "JULI",
+    "AGUSTUS",
+    "SEPTEMBER",
+    "OKTOBER",
+    "NOVEMBER",
+    "DESEMBER",
+)
+COUNTING_REPORT_SITES: list[dict[str, str]] = [
+    {
+        "key": "malioboro",
+        "label": "MALIOBORO",
+        "color": "#0f766e",
+        "sub_color": "#14b8a6",
+        "match": "Nama CCTV mengandung MALIOBORO",
+    },
+    {
+        "key": "st_yogyakarta",
+        "label": "ST. YOGYAKARTA",
+        "color": "#0f766e",
+        "sub_color": "#2dd4bf",
+        "match": "Stasiun Tugu / Stasiun Yogyakarta (bukan Lempuyangan)",
+    },
+    {
+        "key": "st_lempuyangan",
+        "label": "ST. LEMPUYANGAN",
+        "color": "#1e3a8a",
+        "sub_color": "#3b82f6",
+        "match": "Nama CCTV mengandung LEMPUYANGAN",
+    },
+    {
+        "key": "yia_keberangkatan",
+        "label": "BANDARA YIA PINTU KEBERANGKATAN",
+        "color": "#0284c7",
+        "sub_color": "#38bdf8",
+        "match": "Nama CCTV mengandung YIA dan KEBERANGKATAN / BERANGKAT / DEPARTURE",
+    },
+    {
+        "key": "yia_kedatangan",
+        "label": "BANDARA YIA PINTU KEDATANGAN",
+        "color": "#1d4ed8",
+        "sub_color": "#60a5fa",
+        "match": "Nama CCTV mengandung YIA dan KEDATANGAN / DATANG / ARRIVAL",
+    },
+    {
+        "key": "terminal_giwangan",
+        "label": "TERMINAL GIWANGAN",
+        "color": "#1e3a8a",
+        "sub_color": "#1d4ed8",
+        "match": "Nama CCTV mengandung GIWANGAN",
+    },
+]
+_COUNTING_RELATED_HINTS = ("MALIOBORO", "LEMPUYANGAN", "GIWANGAN", "YIA", "STASIUN", "TUGU", "BANDARA")
 # Cache batas rowid untuk tanggal historis yang sudah selesai (< hari ini)
 _HUMAN_BODY_ROWID_CACHE: dict[datetime.date, tuple[int, int]] = {}
 
@@ -701,6 +814,74 @@ def _fetch_cctv_metadata_by_names(server: dict, channel_names: list[str]) -> dic
     return out
 
 
+def _format_tanggal_id(target_date: datetime.date) -> str:
+    return f"{target_date.day} {_BULAN_ID[target_date.month]} {target_date.year}"
+
+
+def _fetch_people_hourly_rows(
+    server: dict,
+    target_date: datetime.date,
+    gender_filter: Optional[str] = None,
+) -> list[tuple]:
+    """Agregasi summary_human_body per jam, channel, dan gender untuk satu tanggal."""
+    with _connect(server, PEOPLE_DB_NAME) as conn:
+        with conn.transaction():
+            conn.execute("SET LOCAL TRANSACTION READ ONLY")
+            conn.execute("SET LOCAL statement_timeout = 15000")
+
+            start_id, end_id = _find_human_body_rowid_bounds(conn, target_date)
+            if start_id is None or end_id is None:
+                return []
+
+            pad = 30000
+            params: list[Any] = [max(0, start_id - pad), end_id + pad, target_date]
+            gender_sql = ""
+            if gender_filter is not None:
+                gender_sql = " AND gender = %s"
+                params.append(gender_filter)
+
+            return conn.execute(
+                f"""
+                SELECT
+                    EXTRACT(HOUR FROM ctdtime)::int AS jam_ke,
+                    channel_name,
+                    COALESCE(gender, '0') AS gender,
+                    COALESCE(SUM(jml), 0)::bigint AS total
+                FROM summary_human_body
+                WHERE rowid BETWEEN %s AND %s
+                  AND ctddate = %s
+                  {gender_sql}
+                GROUP BY jam_ke, channel_name, COALESCE(gender, '0')
+                """,
+                params,
+            ).fetchall()
+
+
+def _assign_counting_site(channel_name: str) -> Optional[str]:
+    """Petakan nama CCTV ke salah satu kolom laporan Operasi Lilin."""
+    name = (channel_name or "").upper()
+    if not name:
+        return None
+    if "LEMPUYANGAN" in name:
+        return "st_lempuyangan"
+    if "GIWANGAN" in name:
+        return "terminal_giwangan"
+    if "MALIOBORO" in name:
+        return "malioboro"
+    if "YIA" in name:
+        if any(token in name for token in ("KEDATANGAN", "ARRIVAL", " DATANG", "PINTU DATANG")):
+            return "yia_kedatangan"
+        if any(token in name for token in ("KEBERANGKATAN", "DEPARTURE", "BERANGKAT")):
+            return "yia_keberangkatan"
+        return None
+    is_station = "STASIUN" in name or bool(re.search(r"\bST[\.\s]", name))
+    if is_station and any(token in name for token in ("TUGU", "YOGYAKARTA", "YOGYA")):
+        return "st_yogyakarta"
+    if "TUGU" in name and "STASIUN" not in name and any(token in name for token in ("YOGYA", "ST.")):
+        return "st_yogyakarta"
+    return None
+
+
 def _build_people_location(channel_name: str, meta: dict[str, Any], used_keys: set[str]) -> dict[str, Any]:
     parts = channel_name.split(" ", 1)
     code = parts[0].strip() if parts else channel_name
@@ -754,8 +935,11 @@ def get_people_mobility_sources():
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Public endpoint DB error (people sources): %s", _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
+        logger.warning("Public endpoint DB error (people sources): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data dari sumber database"),
+        ) from exc
 
     channel_names = [r[0] for r in ch_rows if r[0]]
     meta_by_name = _fetch_cctv_metadata_by_names(server, channel_names)
@@ -786,6 +970,131 @@ def get_people_mobility_sources():
         "category_options": category_options,
         "total_cctv": len(locations),
         "locations": locations,
+        "latency_ms": latency_ms,
+    }
+
+
+@router.get("/people-mobility/counting-report")
+def get_people_counting_report(
+    date: Optional[str] = Query(None, description="Tanggal YYYY-MM-DD (default hari ini)"),
+):
+    """Laporan counting Operasi Lilin: 6 lokasi × Pria/Wanita per jam, plus jumlah dan total keseluruhan."""
+    server = _find_server(LAPHAR_SERVER_ID)
+    if date:
+        try:
+            target_date = datetime.date.fromisoformat(date.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Format tanggal harus YYYY-MM-DD") from exc
+    else:
+        target_date = datetime.date.today()
+
+    started = time.perf_counter()
+    try:
+        agg_rows = _fetch_people_hourly_rows(server, target_date, None)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Public endpoint DB error (people counting report): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data dari sumber database"),
+        ) from exc
+
+    # (hour, site_key, gender) -> jumlah. Gender hanya '1' pria dan '2' wanita.
+    cell: dict[tuple[int, str, str], int] = {}
+    channels_by_site: dict[str, set[str]] = {site["key"]: set() for site in COUNTING_REPORT_SITES}
+    unmapped_related: list[str] = []
+    seen_channels: set[str] = set()
+
+    for jam, ch, g_code, total in agg_rows:
+        if not ch:
+            continue
+        site_key = _assign_counting_site(ch)
+        if ch not in seen_channels:
+            seen_channels.add(ch)
+            if site_key:
+                channels_by_site[site_key].add(ch)
+            elif any(hint in ch.upper() for hint in _COUNTING_RELATED_HINTS):
+                unmapped_related.append(ch)
+        if not site_key:
+            continue
+        g_norm = str(g_code).strip()
+        if g_norm not in ("1", "2"):
+            continue
+        t_int = int(total or 0)
+        if t_int == 0:
+            continue
+        key = (int(jam), site_key, g_norm)
+        cell[key] = cell.get(key, 0) + t_int
+
+    active_hours = {hour for (hour, _site, _g) in cell.keys()}
+    jumlah: dict[str, dict[str, int]] = {}
+    total_keseluruhan: dict[str, int] = {}
+    rows: list[dict[str, Any]] = []
+
+    for site in COUNTING_REPORT_SITES:
+        jumlah[site["key"]] = {"pria": 0, "wanita": 0}
+
+    for hour in range(24):
+        jam_label = f"{hour:02d}.00-{(hour + 1) % 24:02d}.00"
+        if hour == 23:
+            jam_label = "23.00-24.00"
+        values: dict[str, dict[str, Optional[int]]] = {}
+        hour_active = hour in active_hours
+        for site in COUNTING_REPORT_SITES:
+            if not hour_active:
+                values[site["key"]] = {"pria": None, "wanita": None}
+                continue
+            p = cell.get((hour, site["key"], "1"), 0)
+            w = cell.get((hour, site["key"], "2"), 0)
+            values[site["key"]] = {"pria": p, "wanita": w}
+            jumlah[site["key"]]["pria"] += p
+            jumlah[site["key"]]["wanita"] += w
+        rows.append({"hour": hour, "jam": jam_label, "values": values, "aktif": hour_active})
+
+    for site in COUNTING_REPORT_SITES:
+        key = site["key"]
+        total_keseluruhan[key] = jumlah[key]["pria"] + jumlah[key]["wanita"]
+
+    hari_ke = (target_date - COUNTING_OPERASI_MULAI).days + 1
+    if hari_ke < 1:
+        hari_ke = None
+    operasi_label = f"{COUNTING_OPERASI_NAMA} {target_date.year}"
+    title = f"HASIL COUNTING PEOPLE CCTV SMART PROVINCE {operasi_label}"
+    if hari_ke is not None:
+        title = f"{title} HARI KE: {hari_ke}"
+
+    locations = [
+        {
+            "key": site["key"],
+            "label": site["label"],
+            "color": site["color"],
+            "sub_color": site["sub_color"],
+            "match": site["match"],
+            "cctv_count": len(channels_by_site[site["key"]]),
+            "channels": sorted(channels_by_site[site["key"]]),
+        }
+        for site in COUNTING_REPORT_SITES
+    ]
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    return {
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": PEOPLE_DB_NAME,
+        "table_name": PEOPLE_TABLE_NAME,
+        "date": target_date.isoformat(),
+        "tanggal_label": _format_tanggal_id(target_date),
+        "operasi": operasi_label,
+        "operasi_mulai": COUNTING_OPERASI_MULAI.isoformat(),
+        "hari_ke": hari_ke,
+        "title": title,
+        "locations": locations,
+        "rows": rows,
+        "jumlah": jumlah,
+        "total_keseluruhan": total_keseluruhan,
+        "grand_total": sum(total_keseluruhan.values()),
+        "unmapped_related": sorted(unmapped_related),
         "latency_ms": latency_ms,
     }
 
@@ -822,41 +1131,15 @@ def get_people_mobility(
     started = time.perf_counter()
 
     try:
-        with _connect(server, PEOPLE_DB_NAME) as conn:
-            with conn.transaction():
-                conn.execute("SET LOCAL TRANSACTION READ ONLY")
-                conn.execute("SET LOCAL statement_timeout = 15000")
-
-                start_id, end_id = _find_human_body_rowid_bounds(conn, target_date)
-                agg_rows = []
-                if start_id is not None and end_id is not None:
-                    pad = 30000
-                    params: list[Any] = [max(0, start_id - pad), end_id + pad, target_date]
-                    gender_sql = ""
-                    if gender_filter is not None:
-                        gender_sql = " AND gender = %s"
-                        params.append(gender_filter)
-
-                    agg_rows = conn.execute(
-                        f"""
-                        SELECT
-                            EXTRACT(HOUR FROM ctdtime)::int AS jam_ke,
-                            channel_name,
-                            COALESCE(gender, '0') AS gender,
-                            COALESCE(SUM(jml), 0)::bigint AS total
-                        FROM summary_human_body
-                        WHERE rowid BETWEEN %s AND %s
-                          AND ctddate = %s
-                          {gender_sql}
-                        GROUP BY jam_ke, channel_name, COALESCE(gender, '0')
-                        """,
-                        params,
-                    ).fetchall()
+        agg_rows = _fetch_people_hourly_rows(server, target_date, gender_filter)
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Public endpoint DB error (people counting): %s", _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data dari sumber database") from exc
+        logger.warning("Public endpoint DB error (people counting): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data dari sumber database"),
+        ) from exc
 
     # Kumpulkan agregasi awal per (jam, channel_name, gender_code)
     counts: dict[tuple[int, str, str], int] = {}
@@ -1498,8 +1781,11 @@ def fetch_daily_traffic_response(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Daily traffic DB error (%s): %s", server["id"], _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data traffic dari sumber database") from exc
+        logger.warning("Daily traffic DB error (%s): %s", server["id"], _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data traffic dari sumber database"),
+        ) from exc
 
     # Siapkan daftar kategori (dari master + kategori lain yang muncul di data)
     cat_keys: list[str] = []
@@ -1603,8 +1889,11 @@ def fetch_daily_people_response(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("Daily people DB error (%s): %s", server["id"], _short_err(exc))
-        raise HTTPException(status_code=503, detail="Gagal mengambil data people dari sumber database") from exc
+        logger.warning("Daily people DB error (%s): %s", server["id"], _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data people dari sumber database"),
+        ) from exc
 
     counts: dict[tuple[int, str], int] = {}
     for jam, g_code, total in agg_rows:
