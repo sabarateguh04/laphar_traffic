@@ -199,8 +199,7 @@ export default function LapharTrafficRealtimePanel() {
         <div className="flex items-center gap-2 flex-wrap">
           {data && (
             <span className="text-[11px] text-[#8b97a8]">
-              Sumber: <span className="font-mono text-[#c5d0dc]">{data.server_name}</span> /{" "}
-              <span className="font-mono text-[#c5d0dc]">{data.db_name}</span> ({data.latency_ms} ms)
+              SUMBER : <span className="font-mono text-[#c5d0dc]">DB DIY</span> ({data.latency_ms} ms)
             </span>
           )}
           <button

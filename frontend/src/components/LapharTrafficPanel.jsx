@@ -124,12 +124,19 @@ function mixHex(from, to, t) {
   return `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function valueStyle(value, pending = false) {
-  if (Number(value) === 0) {
-    if (pending) return { backgroundColor: "#FFFFFF", color: THEME.bodyText };
-    return { backgroundColor: THEME.zero, color: THEME.zeroText };
-  }
+function valueStyle() {
   return { backgroundColor: "#FFFFFF", color: THEME.bodyText };
+}
+
+function excelColLetter(n) {
+  let s = "";
+  let num = n;
+  while (num > 0) {
+    const rem = (num - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    num = Math.floor((num - 1) / 26);
+  }
+  return s;
 }
 
 function jumlahStyle(value, max, kind, pending = false) {
@@ -265,9 +272,9 @@ export default function LapharTrafficPanel() {
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet("Laphar Traffic per-jam");
     const colCount = header1.length;
-    const paint = (cell, fill, font = "FFFFFF", bold = true, border = THEME.borderHead) => {
+    const paint = (cell, fill, font = "FFFFFF", bold = true, border = THEME.borderHead, size = 11) => {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${fill.replace("#", "").toUpperCase()}` } };
-      cell.font = { bold, color: { argb: `FF${font.replace("#", "").toUpperCase()}` }, name: "Calibri", size: 10 };
+      cell.font = { bold, color: { argb: `FF${font.replace("#", "").toUpperCase()}` }, name: "Calibri", size };
       cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
       const borderArgb = `FF${border.replace("#", "").toUpperCase()}`;
       cell.border = {
@@ -279,78 +286,112 @@ export default function LapharTrafficPanel() {
     };
     const paintValue = (cell, value, pending, bold = false) => {
       const style = valueStyle(value, pending);
-      paint(cell, style.backgroundColor, style.color, bold || (Number(value) === 0 && !pending), THEME.borderBody);
+      paint(cell, style.backgroundColor, style.color, bold, THEME.borderBody, 11);
+      cell.numFmt = "#,##0";
     };
     const paintJumlah = (cell, value, max, kind, pending) => {
       const style = jumlahStyle(value, max, kind, pending);
-      paint(cell, style.backgroundColor, style.color, true, THEME.borderBody);
+      paint(cell, style.backgroundColor, style.color, true, THEME.borderBody, 11);
+      cell.numFmt = "#,##0";
     };
 
     sheet.mergeCells(1, 1, 1, colCount);
     sheet.getCell(1, 1).value = title;
-    paint(sheet.getCell(1, 1), THEME.title);
+    paint(sheet.getCell(1, 1), THEME.title, "FFFFFF", true, THEME.borderHead, 15);
+    sheet.getRow(1).height = 34;
+
     sheet.mergeCells(2, 1, 2, colCount);
     sheet.getCell(2, 1).value = `TANGGAL: ${formatDateIndonesian(data.date)}`;
-    paint(sheet.getCell(2, 1), THEME.date);
+    paint(sheet.getCell(2, 1), THEME.date, "FFFFFF", true, THEME.borderHead, 11);
+    sheet.getRow(2).height = 24;
 
     sheet.mergeCells(3, 1, 4, 1);
     sheet.getCell(3, 1).value = "Jam";
-    paint(sheet.getCell(3, 1), THEME.jamHead);
-    paint(sheet.getCell(4, 1), THEME.jamHead);
+    paint(sheet.getCell(3, 1), THEME.jamHead, "FFFFFF", true, THEME.borderHead, 11);
+    paint(sheet.getCell(4, 1), THEME.jamHead, "FFFFFF", true, THEME.borderHead, 11);
     data.locations.forEach((loc, idx) => {
       const c = 2 + idx * 2;
       sheet.mergeCells(3, c, 3, c + 1);
       sheet.getCell(3, c).value = loc.label;
-      paint(sheet.getCell(3, c), locHeadColor(idx));
-      paint(sheet.getCell(3, c + 1), locHeadColor(idx));
+      paint(sheet.getCell(3, c), locHeadColor(idx), "FFFFFF", true, THEME.borderHead, 11);
+      paint(sheet.getCell(3, c + 1), locHeadColor(idx), "FFFFFF", true, THEME.borderHead, 11);
       sheet.getCell(4, c).value = "Masuk";
       sheet.getCell(4, c + 1).value = "Keluar";
-      paint(sheet.getCell(4, c), THEME.masukHead, THEME.masukHeadText);
-      paint(sheet.getCell(4, c + 1), THEME.keluarHead, THEME.keluarHeadText);
+      paint(sheet.getCell(4, c), THEME.masukHead, THEME.masukHeadText, true, THEME.borderHead, 11);
+      paint(sheet.getCell(4, c + 1), THEME.keluarHead, THEME.keluarHeadText, true, THEME.borderHead, 11);
     });
     sheet.mergeCells(3, colCount - 1, 4, colCount - 1);
     sheet.mergeCells(3, colCount, 4, colCount);
     sheet.getCell(3, colCount - 1).value = "JUMLAH MASUK";
     sheet.getCell(3, colCount).value = "JUMLAH KELUAR";
-    paint(sheet.getCell(3, colCount - 1), THEME.jumlahMasuk);
-    paint(sheet.getCell(4, colCount - 1), THEME.jumlahMasuk);
-    paint(sheet.getCell(3, colCount), THEME.jumlahKeluar);
-    paint(sheet.getCell(4, colCount), THEME.jumlahKeluar);
+    paint(sheet.getCell(3, colCount - 1), THEME.jumlahMasuk, "FFFFFF", true, THEME.borderHead, 11);
+    paint(sheet.getCell(4, colCount - 1), THEME.jumlahMasuk, "FFFFFF", true, THEME.borderHead, 11);
+    paint(sheet.getCell(3, colCount), THEME.jumlahKeluar, "FFFFFF", true, THEME.borderHead, 11);
+    paint(sheet.getCell(4, colCount), THEME.jumlahKeluar, "FFFFFF", true, THEME.borderHead, 11);
+    sheet.getRow(3).height = 42;
+    sheet.getRow(4).height = 24;
+
+    const firstDataRow = 5;
+    const lastDataRow = 4 + body.length;
 
     body.forEach((row, rowIdx) => {
-      const excelRow = sheet.getRow(5 + rowIdx);
+      const rNum = firstDataRow + rowIdx;
+      const excelRow = sheet.getRow(rNum);
+      excelRow.height = 22;
       const pending = (visibleRows[rowIdx]?.hour ?? 0) > cutoffHour;
+      const masukRefs = data.locations.map((_, idx) => `${excelColLetter(2 + idx * 2)}${rNum}`).join(",");
+      const keluarRefs = data.locations.map((_, idx) => `${excelColLetter(3 + idx * 2)}${rNum}`).join(",");
+
       row.forEach((value, colIdx) => {
         const cell = excelRow.getCell(colIdx + 1);
-        cell.value = value;
         if (colIdx === 0) {
-          paint(cell, THEME.sidebar, THEME.sidebarText, true, THEME.borderBody);
+          cell.value = value;
+          paint(cell, THEME.sidebar, THEME.sidebarText, true, THEME.borderBody, 11);
           return;
         }
         if (colIdx === colCount - 2) {
+          cell.value = masukRefs
+            ? { formula: `SUM(${masukRefs})`, result: Number(value) || 0 }
+            : Number(value) || 0;
           paintJumlah(cell, value, jumlahMax.masuk, "masuk", pending);
           return;
         }
         if (colIdx === colCount - 1) {
+          cell.value = keluarRefs
+            ? { formula: `SUM(${keluarRefs})`, result: Number(value) || 0 }
+            : Number(value) || 0;
           paintJumlah(cell, value, jumlahMax.keluar, "keluar", pending);
           return;
         }
+        cell.value = Number(value) || 0;
         paintValue(cell, value, pending);
       });
     });
 
-    const totalRow = sheet.getRow(5 + body.length);
+    const totalRow = sheet.getRow(firstDataRow + body.length);
+    totalRow.height = 26;
     total.forEach((value, colIdx) => {
       const cell = totalRow.getCell(colIdx + 1);
-      cell.value = colIdx === 0 ? value : fmtComma(value);
-      if (colIdx === 0) paint(cell, THEME.footerJam);
-      else if (colIdx === colCount - 2) paint(cell, THEME.jumlahMasuk);
-      else if (colIdx === colCount - 1) paint(cell, THEME.jumlahKeluar);
-      else paint(cell, THEME.footerTotal);
+      if (colIdx === 0) {
+        cell.value = value;
+        paint(cell, THEME.footerJam, "FFFFFF", true, THEME.borderHead, 11);
+        return;
+      }
+      const colLetter = excelColLetter(colIdx + 1);
+      cell.value =
+        body.length > 0
+          ? { formula: `SUM(${colLetter}${firstDataRow}:${colLetter}${lastDataRow})`, result: Number(value) || 0 }
+          : 0;
+      if (colIdx === colCount - 2) paint(cell, THEME.jumlahMasuk, "FFFFFF", true, THEME.borderHead, 11);
+      else if (colIdx === colCount - 1) paint(cell, THEME.jumlahKeluar, "FFFFFF", true, THEME.borderHead, 11);
+      else paint(cell, THEME.footerTotal, "FFFFFF", true, THEME.borderHead, 11);
+      cell.numFmt = "#,##0";
     });
 
     sheet.columns.forEach((col, idx) => {
-      col.width = idx === 0 ? 16 : 12;
+      if (idx === 0) col.width = 18;
+      else if (idx >= colCount - 2) col.width = 15;
+      else col.width = 13;
     });
     const buffer = await book.xlsx.writeBuffer();
     downloadBlob(
@@ -373,6 +414,7 @@ export default function LapharTrafficPanel() {
         [
           `background:${cs.backgroundColor}`,
           `color:${cs.color}`,
+          `font-size:${cs.fontSize}`,
           `font-weight:${cs.fontWeight}`,
           `text-align:${cs.textAlign}`,
           `border:1px solid ${cs.borderTopColor}`,
@@ -490,8 +532,7 @@ export default function LapharTrafficPanel() {
         <div className="flex items-center gap-2 flex-wrap">
           {data && (
             <span className="text-[11px] text-[#8b97a8]">
-              Sumber: <span className="font-mono text-[#c5d0dc]">{data.server_name}</span> /{" "}
-              <span className="font-mono text-[#c5d0dc]">{data.db_name}</span> ({data.latency_ms} ms)
+              SUMBER : <span className="font-mono text-[#c5d0dc]">DB DIY</span> ({data.latency_ms} ms)
             </span>
           )}
           <button
@@ -553,7 +594,7 @@ export default function LapharTrafficPanel() {
                 <tr>
                   <th
                     colSpan={data.locations.length * 2 + 3}
-                    className="bg-[#203864] text-white font-bold text-[13px] tracking-wide py-2 px-3"
+                    className="bg-[#203864] text-white font-bold text-[15px] tracking-wide py-2 px-3"
                   >
                     {reportTitle(data.date, jenisKendaraan)}
                   </th>
@@ -561,7 +602,7 @@ export default function LapharTrafficPanel() {
                 <tr>
                   <th
                     colSpan={data.locations.length * 2 + 3}
-                    className="bg-[#2F5597] text-white font-bold text-xs py-1 px-3"
+                    className="bg-[#2F5597] text-white font-bold text-[11px] py-1 px-3"
                   >
                     TANGGAL: {formatDateIndonesian(data.date)}
                   </th>
@@ -611,7 +652,7 @@ export default function LapharTrafficPanel() {
                   <tr>
                     <td
                       colSpan={data.locations.length * 2 + 3}
-                      className="py-6 text-slate-500 text-xs bg-white"
+                      className="py-6 text-slate-500 text-[11px] bg-white"
                     >
                       Belum ada data counting pada tanggal ini.
                     </td>
@@ -718,13 +759,13 @@ function SubHeaders({ loc }) {
     <>
       <th
         title={`Masuk: ${loc.in_nama}`}
-        className="bg-[#DCEAF7] text-[#203864] font-semibold px-2 py-1 border border-[#8FA4C4] text-[10px]"
+        className="bg-[#DCEAF7] text-[#203864] font-semibold px-2 py-1 border border-[#8FA4C4] text-[11px]"
       >
         Masuk
       </th>
       <th
         title={`Keluar: ${loc.out_nama}`}
-        className="bg-[#FCE5D7] text-[#7C3404] font-semibold px-2 py-1 border border-[#8FA4C4] text-[10px]"
+        className="bg-[#FCE5D7] text-[#7C3404] font-semibold px-2 py-1 border border-[#8FA4C4] text-[11px]"
       >
         Keluar
       </th>
