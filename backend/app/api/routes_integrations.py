@@ -1357,19 +1357,36 @@ def _lookup_rtsp_public(nama_cctv: Optional[str]) -> Optional[str]:
 
 
 SM_WILAYAH_MAP: dict[str, str] = {
+    "kodal": "kodal",
+    "sc-kodal": "kodal",
     "sc-solo": "sm_solo",
     "sc-bali": "sm_bali",
     "sc-medan": "sm_medan",
     "sc-jogja": "sm_jogja",
     "sc-bandung": "sm_bandung",
 }
-SM_SERVER_TO_WILAYAH: dict[str, str] = {v: k for k, v in SM_WILAYAH_MAP.items()}
-VALID_WILAYAH_OPTIONS = ["all", "sc-solo", "sc-bali", "sc-medan", "sc-jogja", "sc-bandung"]
+SM_SERVER_TO_WILAYAH: dict[str, str] = {
+    "kodal": "kodal",
+    "sm_solo": "sc-solo",
+    "sm_bali": "sc-bali",
+    "sm_medan": "sc-medan",
+    "sm_jogja": "sc-jogja",
+    "sm_bandung": "sc-bandung",
+}
+VALID_WILAYAH_OPTIONS = ["all", "kodal", "sc-solo", "sc-bali", "sc-medan", "sc-jogja", "sc-bandung"]
 VALID_STATUS_CCTV_OPTIONS = ["all", "hidup", "mati"]
 
 
+def _sm_analitik_servers() -> list[dict]:
+    return [
+        s
+        for s in settings.INTEGRATION_PG_SERVERS
+        if s["id"].startswith("sm_") or s["id"] == "kodal"
+    ]
+
+
 def _resolve_wilayah_servers(raw_wilayah: Optional[str]) -> tuple[str, list[dict]]:
-    sm_by_id = {s["id"]: s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")}
+    sm_by_id = {s["id"]: s for s in _sm_analitik_servers()}
     val = (raw_wilayah or "all").strip().lower()
     if not val or val == "all":
         return "all", list(sm_by_id.values())
@@ -1470,11 +1487,11 @@ def _fetch_sm_analitik_server(
 
 @router.get("/sm-analitik")
 def get_sm_analitik(
-    server_id: Optional[str] = Query(default=None, description="Opsional filter 1 server SM (mis. sm_jogja)"),
+    server_id: Optional[str] = Query(default=None, description="Opsional filter 1 server (mis. kodal, sm_jogja)"),
 ):
-    """Mengambil data tbl_cctv (join tbl_polda & tbl_polres) dari semua source SM-*."""
+    """Mengambil data tbl_cctv (join tbl_polda, tbl_polres, tbl_provinsi, tbl_kota) dari semua source SM-* & Kodal."""
     started = time.perf_counter()
-    sm_servers = [s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")]
+    sm_servers = _sm_analitik_servers()
     if server_id and server_id.strip().lower() != "all":
         target_id = server_id.strip().lower()
         sm_servers = [s for s in sm_servers if s["id"] == target_id]
@@ -1563,9 +1580,9 @@ def _resolve_single_wilayah(raw_wilayah: Optional[str]) -> tuple[str, dict]:
     if not val or val == "all":
         raise HTTPException(
             status_code=400,
-            detail="Parameter wilayah wajib diisi 1 wilayah: sc-solo, sc-bali, sc-medan, sc-jogja, atau sc-bandung",
+            detail="Parameter wilayah wajib diisi 1 wilayah: kodal, sc-solo, sc-bali, sc-medan, sc-jogja, atau sc-bandung",
         )
-    sm_by_id = {s["id"]: s for s in settings.INTEGRATION_PG_SERVERS if s["id"].startswith("sm_")}
+    sm_by_id = {s["id"]: s for s in _sm_analitik_servers()}
     server_id = SM_WILAYAH_MAP.get(val)
     if not server_id:
         alt = val.replace("-", "_")
@@ -1574,7 +1591,7 @@ def _resolve_single_wilayah(raw_wilayah: Optional[str]) -> tuple[str, dict]:
     if not server_id or server_id not in sm_by_id:
         raise HTTPException(
             status_code=400,
-            detail=f"Parameter wilayah '{raw_wilayah}' tidak valid. Pilihan: sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
+            detail=f"Parameter wilayah '{raw_wilayah}' tidak valid. Pilihan: kodal, sc-solo, sc-bali, sc-medan, sc-jogja, sc-bandung",
         )
     return SM_SERVER_TO_WILAYAH.get(server_id, server_id), sm_by_id[server_id]
 

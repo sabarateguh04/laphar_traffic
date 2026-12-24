@@ -171,7 +171,7 @@ export default function SmAnalitikPanel() {
       <div className="panel p-3 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h2 className="kicker">SM-ANALITIK — Daftar CCTV Semua Source SM</h2>
+            <h2 className="kicker">SM-ANALITIK — Daftar CCTV Semua Source SM &amp; Kodal</h2>
             <p className="text-[11px] text-[#6d788a] mt-0.5">
               Sumber: <code className="bg-[#0e1218] px-1 rounded">sm_master_data.public.tbl_cctv</code> JOIN{" "}
               <code className="bg-[#0e1218] px-1 rounded">tbl_polda</code>,{" "}
@@ -215,7 +215,7 @@ export default function SmAnalitikPanel() {
                   : "border-[#2a3240] bg-[#0e1218] text-[#8b97a8] hover:text-white"
               }`}
             >
-              Semua SM ({fmtNum(allRows.length)})
+              Semua ({fmtNum(allRows.length)})
             </button>
             {sources.map((src) => {
               const active = sourceFilter === src.id;

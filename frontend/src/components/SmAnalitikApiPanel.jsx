@@ -21,7 +21,8 @@ function downloadJson(filename, data) {
 }
 
 const WILAYAH_OPTIONS = [
-  { value: "all", label: "all (Semua Wilayah SM)" },
+  { value: "all", label: "all (Semua Wilayah SM & Kodal)" },
+  { value: "kodal", label: "kodal (Kodal)" },
   { value: "sc-solo", label: "sc-solo (SM Solo)" },
   { value: "sc-bali", label: "sc-bali (SM Bali)" },
   { value: "sc-medan", label: "sc-medan (SM Medan)" },
