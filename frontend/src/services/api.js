@@ -58,6 +58,13 @@ export const getLapharTraffic = ({ date, jenisKendaraan } = {}) => {
   return request(`/integrations/laphar-traffic${qs ? `?${qs}` : ""}`);
 };
 export const getLapharTrafficSources = () => request("/integrations/laphar-traffic/sources");
+export const getHistoryNataruJogja = ({ periode, jenisKendaraan } = {}) => {
+  const params = new URLSearchParams();
+  if (periode) params.set("periode", periode);
+  if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
+  const qs = params.toString();
+  return request(`/integrations/history-nataru-jogja${qs ? `?${qs}` : ""}`);
+};
 
 // ---- People Mobility (summary_human_body) ----
 export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {

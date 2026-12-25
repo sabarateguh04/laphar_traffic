@@ -4,6 +4,7 @@ backend/__pycache__/
 backend/**/__pycache__/
 backend/*.pyc
 backend/.env
+backend/app/data/backdate_cache/
 frontend/node_modules/
 frontend/dist/
 frontend/build/

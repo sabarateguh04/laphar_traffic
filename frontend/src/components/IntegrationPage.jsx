@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import HistoryNataruJogjaPanel from "./HistoryNataruJogjaPanel.jsx";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
 import LapharTrafficRealtimePanel from "./LapharTrafficRealtimePanel.jsx";
@@ -18,7 +19,7 @@ import {
 /** Halaman "Integrasi" — sub-menu Laphar Traffic, People Mobility, API, serta Server & Query (khusus admin). */
 export default function IntegrationPage({ userRole = "operator" }) {
   const isAdmin = userRole === "admin";
-  const [tab, setTab] = useState("laphar_realtime"); // "laphar_realtime" | "laphar" | "laphar_api" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
+  const [tab, setTab] = useState("laphar_realtime"); // "laphar_realtime" | "laphar" | "laphar_api" | "history_nataru" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -231,6 +232,9 @@ export default function IntegrationPage({ userRole = "operator" }) {
             <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
               Laphar Traffic - API
             </button>
+            <button type="button" data-on={tab === "history_nataru"} onClick={() => setTab("history_nataru")}>
+              History Nataru Jogja
+            </button>
             <button type="button" data-on={tab === "people"} onClick={() => setTab("people")}>
               People Mobility
             </button>
@@ -262,6 +266,8 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "Daftar CCTV semua source SM-*"
               : tab === "sm_analitik_api"
               ? "Dokumentasi & live test API GET /get-cctv"
+              : tab === "history_nataru"
+              ? "History Nataru Jogja (20 Des – 10 Jan per tahun)"
               : tab === "laphar"
               ? "Laporan Traffic per-jam"
               : "Laporan Traffic Realtime"}
@@ -271,6 +277,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {tab === "laphar_realtime" && <LapharTrafficRealtimePanel />}
         {tab === "laphar" && <LapharTrafficPanel />}
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
+        {tab === "history_nataru" && <HistoryNataruJogjaPanel />}
         {tab === "people" && <PeopleMobilityPanel />}
         {tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}

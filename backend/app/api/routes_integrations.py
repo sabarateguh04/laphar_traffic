@@ -3,10 +3,13 @@ import asyncio
 import concurrent.futures
 import datetime
 import decimal
+import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -169,23 +172,127 @@ def _close_db(conn) -> None:
         pass
 
 
+_BACKDATE_CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "backdate_cache"
+_MEM_BACKDATE_CACHE: dict[str, dict[str, Any]] = {}
+_LIVE_TTL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_CACHE_META_LOCK = threading.Lock()
+_INFLIGHT_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_inflight_lock(full_key: str) -> threading.Lock:
+    with _CACHE_META_LOCK:
+        lock = _INFLIGHT_LOCKS.get(full_key)
+        if lock is None:
+            lock = threading.Lock()
+            _INFLIGHT_LOCKS[full_key] = lock
+        return lock
+
+
+def _backdate_cache_file(namespace: str, key: str) -> Path:
+    safe_ns = re.sub(r"[^a-z0-9_-]+", "_", namespace.lower()).strip("_") or "default"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    safe_prefix = re.sub(r"[^a-z0-9_-]+", "_", key.lower()).strip("_")[:48]
+    fname = f"{safe_prefix}_{digest}.json" if safe_prefix else f"{digest}.json"
+    return _BACKDATE_CACHE_DIR / safe_ns / fname
+
+
+def _read_backdate_cache(namespace: str, key: str) -> Optional[dict[str, Any]]:
+    full_key = f"{namespace}:{key}"
+    cached = _MEM_BACKDATE_CACHE.get(full_key)
+    if cached is not None:
+        return {**cached, "latency_ms": 0, "cached": True}
+    fpath = _backdate_cache_file(namespace, key)
+    if not fpath.is_file():
+        return None
+    try:
+        payload = json.loads(fpath.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            _MEM_BACKDATE_CACHE[full_key] = payload
+            return {**payload, "latency_ms": 0, "cached": True}
+    except Exception as exc:
+        logger.warning("Gagal membaca backdate cache %s: %s", fpath, exc)
+    return None
+
+
+def _write_backdate_cache(namespace: str, key: str, payload: dict[str, Any]) -> None:
+    full_key = f"{namespace}:{key}"
+    stored = {**payload, "cached": True}
+    _MEM_BACKDATE_CACHE[full_key] = stored
+    try:
+        fpath = _backdate_cache_file(namespace, key)
+        fpath.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = fpath.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, fpath)
+    except Exception as exc:
+        logger.warning("Gagal menyimpan backdate cache %s:%s: %s", namespace, key, exc)
+
+
+def _cached_fetch(
+    namespace: str,
+    key: str,
+    is_backdate: bool,
+    compute_fn,
+    live_ttl_sec: float = 15.0,
+) -> dict[str, Any]:
+    """Ambil data dengan persistent disk cache untuk backdate dan TTL+singleflight untuk live."""
+    full_key = f"{namespace}:{key}"
+    if is_backdate:
+        hit = _read_backdate_cache(namespace, key)
+        if hit is not None:
+            return hit
+    elif live_ttl_sec > 0:
+        entry = _LIVE_TTL_CACHE.get(full_key)
+        if entry and (time.monotonic() - entry[0]) < live_ttl_sec:
+            return {**entry[1], "cached": True}
+
+    lock = _get_inflight_lock(full_key)
+    with lock:
+        if is_backdate:
+            hit = _read_backdate_cache(namespace, key)
+            if hit is not None:
+                return hit
+        elif live_ttl_sec > 0:
+            entry = _LIVE_TTL_CACHE.get(full_key)
+            if entry and (time.monotonic() - entry[0]) < live_ttl_sec:
+                return {**entry[1], "cached": True}
+
+        result = compute_fn()
+        if is_backdate:
+            _write_backdate_cache(namespace, key, result)
+        elif live_ttl_sec > 0:
+            _LIVE_TTL_CACHE[full_key] = (time.monotonic(), result)
+        return result
+
+
 @contextmanager
 def _connect(server: dict, dbname: str = "postgres"):
-    """Buka 1 koneksi PostgreSQL dan selalu tutup begitu blok selesai, sukses maupun error."""
+    """Buka 1 koneksi PostgreSQL (timeout 15s + retry 1x) dan selalu tutup begitu blok selesai."""
     conn = None
+    last_exc: Optional[Exception] = None
+    for attempt in range(2):
+        try:
+            conn = psycopg.connect(
+                host=server["host"],
+                port=server["port"],
+                user=server["user"],
+                password=server["password"],
+                dbname=dbname or "postgres",
+                connect_timeout=15,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=3,
+            )
+            last_exc = None
+            break
+        except psycopg.OperationalError as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.5)
+    if last_exc is not None:
+        raise last_exc
     try:
-        conn = psycopg.connect(
-            host=server["host"],
-            port=server["port"],
-            user=server["user"],
-            password=server["password"],
-            dbname=dbname or "postgres",
-            connect_timeout=8,
-            keepalives=1,
-            keepalives_idle=30,
-            keepalives_interval=10,
-            keepalives_count=3,
-        )
         yield conn
     finally:
         _close_db(conn)
@@ -602,6 +709,246 @@ def get_laphar_traffic(
         },
         "latency_ms": latency_ms,
     }
+
+
+NATARU_PERIODS: dict[str, dict[str, Any]] = {
+    "2024-2025": {
+        "key": "2024-2025",
+        "label": "NATARU 2024/2025",
+        "start_date": datetime.date(2024, 12, 20),
+        "end_date": datetime.date(2025, 1, 10),
+        "table": "summary_traffic_category",
+        "fallback_counting_start": datetime.date(2025, 1, 1),
+        "fallback_counting_end": datetime.date(2025, 1, 8),
+    },
+    "2025-2026": {
+        "key": "2025-2026",
+        "label": "NATARU 2025/2026",
+        "start_date": datetime.date(2025, 12, 20),
+        "end_date": datetime.date(2026, 1, 10),
+        "table": "summary_traffic_categories",
+    },
+    "2026-2027": {
+        "key": "2026-2027",
+        "label": "NATARU 2026/2027",
+        "start_date": datetime.date(2026, 12, 20),
+        "end_date": datetime.date(2027, 1, 10),
+        "table": "summary_traffic_categories",
+    },
+}
+@router.get("/history-nataru-jogja")
+def get_history_nataru_jogja(
+    periode: str = Query("2025-2026", description="Periode Nataru: 2024-2025, 2025-2026, atau 2026-2027"),
+    jenis_kendaraan: Optional[str] = Query(None, description="Filter jenis kendaraan dari mstr_jenis_kendaraan"),
+):
+    """Rekap harian History Nataru Jogja (20 Des s/d 10 Jan) untuk 20 CCTV batas provinsi DIY."""
+    period_key = (periode or "2025-2026").strip()
+    period_cfg = NATARU_PERIODS.get(period_key)
+    if not period_cfg:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Parameter periode '{periode}' tidak valid. Pilihan: {', '.join(NATARU_PERIODS.keys())}",
+        )
+
+    jenis_filter = (jenis_kendaraan or "").strip() or None
+    cache_key = f"{period_key}__{jenis_filter or 'all'}"
+    return _cached_fetch(
+        "history_nataru_jogja",
+        cache_key,
+        is_backdate=period_cfg["end_date"] < datetime.date.today(),
+        compute_fn=lambda: _compute_history_nataru_jogja(period_key, period_cfg, jenis_filter),
+        live_ttl_sec=15.0,
+    )
+
+
+def _compute_history_nataru_jogja(
+    period_key: str, period_cfg: dict[str, Any], jenis_filter: Optional[str]
+) -> dict[str, Any]:
+    server = _find_server(LAPHAR_SERVER_ID)
+    started = time.perf_counter()
+
+    try:
+        # 1. Ambil metadata 20 CCTV & jenis kendaraan dari sm_master_data
+        with _connect(server, LAPHAR_DB_NAME) as conn_master:
+            with conn_master.transaction():
+                conn_master.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn_master.execute("SET LOCAL statement_timeout = 15000")
+                cctv_by_code, jenis_options = _fetch_laphar_metadata(conn_master)
+                name_rows = conn_master.execute(
+                    """
+                    SELECT split_part(nama_cctv, ' ', 1) AS code, nama_cctv
+                    FROM public.tbl_cctv
+                    WHERE split_part(nama_cctv, ' ', 1) = ANY(%s)
+                    """,
+                    (LAPHAR_CODES,),
+                ).fetchall()
+                car_types_for_jenis: Optional[list[str]] = None
+                if jenis_filter:
+                    ct_rows = conn_master.execute(
+                        """
+                        SELECT DISTINCT d.codetype
+                        FROM public.dahua_car_type d
+                        INNER JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                        WHERE m.jenis_kendaraan = %s AND d.codetype IS NOT NULL
+                        """,
+                        (jenis_filter,),
+                    ).fetchall()
+                    car_types_for_jenis = [r[0] for r in ct_rows if r[0] is not None]
+
+        exact_names = sorted({r[1] for r in name_rows if r[1]})
+        tbl_name = period_cfg["table"]
+        start_dt = period_cfg["start_date"]
+        end_dt = period_cfg["end_date"]
+        agg_rows: list[tuple[Any, Any, Any]] = []
+        fallback_used = False
+
+        # 2. Query langsung ke sm_integration (tabel asli ber-index ctddate & channel_name)
+        if exact_names and (jenis_filter is None or (car_types_for_jenis and len(car_types_for_jenis) > 0)):
+            with _connect(server, PEOPLE_DB_NAME) as conn_int:
+                with conn_int.transaction():
+                    conn_int.execute("SET LOCAL TRANSACTION READ ONLY")
+                    conn_int.execute("SET LOCAL statement_timeout = 45000")
+
+                    params: list[Any] = [start_dt, end_dt, exact_names]
+                    car_type_sql = ""
+                    if car_types_for_jenis is not None:
+                        car_type_sql = " AND car_type = ANY(%s)"
+                        params.append(car_types_for_jenis)
+
+                    agg_rows = conn_int.execute(
+                        f"""
+                        SELECT
+                            ctddate,
+                            split_part(channel_name, ' ', 1) AS code,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM public.{tbl_name}
+                        WHERE ctddate BETWEEN %s AND %s
+                          AND channel_name = ANY(%s)
+                          {car_type_sql}
+                        GROUP BY ctddate, split_part(channel_name, ' ', 1)
+                        """,
+                        params,
+                    ).fetchall()
+
+                    # Untuk 2024-2025 tanpa filter jenis kendaraan, lengkapi 1-8 Jan 2025 dari summary_traffic_counting
+                    if (
+                        jenis_filter is None
+                        and "fallback_counting_start" in period_cfg
+                        and "fallback_counting_end" in period_cfg
+                    ):
+                        fb_rows = conn_int.execute(
+                            """
+                            SELECT
+                                ctddate,
+                                split_part(channel_name, ' ', 1) AS code,
+                                COALESCE(SUM(jml), 0)::bigint AS total
+                            FROM public.summary_traffic_counting
+                            WHERE ctddate BETWEEN %s AND %s
+                              AND channel_name = ANY(%s)
+                            GROUP BY ctddate, split_part(channel_name, ' ', 1)
+                            """,
+                            (
+                                period_cfg["fallback_counting_start"],
+                                period_cfg["fallback_counting_end"],
+                                exact_names,
+                            ),
+                        ).fetchall()
+                        if fb_rows:
+                            fallback_used = True
+                            agg_rows.extend(fb_rows)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Public endpoint DB error (history nataru jogja): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data History Nataru Jogja dari sumber database"),
+        ) from exc
+
+    counts: dict[tuple[datetime.date, str], int] = {}
+    for dt_val, code, total in agg_rows:
+        if dt_val is None or not code:
+            continue
+        key = (dt_val, code)
+        counts[key] = counts.get(key, 0) + int(total or 0)
+
+    rows: list[dict[str, Any]] = []
+    totals_by_loc = {loc["key"]: {"masuk": 0, "keluar": 0} for loc in LAPHAR_LOCATIONS}
+    grand_masuk = 0
+    grand_keluar = 0
+
+    cur = start_dt
+    day_idx = 1
+    while cur <= end_dt:
+        values: dict[str, dict[str, int]] = {}
+        row_masuk = 0
+        row_keluar = 0
+        for loc in LAPHAR_LOCATIONS:
+            m_val = counts.get((cur, loc["in_code"]), 0)
+            k_val = counts.get((cur, loc["out_code"]), 0)
+            values[loc["key"]] = {"masuk": m_val, "keluar": k_val}
+            row_masuk += m_val
+            row_keluar += k_val
+            totals_by_loc[loc["key"]]["masuk"] += m_val
+            totals_by_loc[loc["key"]]["keluar"] += k_val
+        grand_masuk += row_masuk
+        grand_keluar += row_keluar
+        rows.append(
+            {
+                "day_index": day_idx,
+                "date": cur.isoformat(),
+                "values": values,
+                "jumlah_masuk": row_masuk,
+                "jumlah_keluar": row_keluar,
+            }
+        )
+        cur += datetime.timedelta(days=1)
+        day_idx += 1
+
+    locations_out = [
+        {
+            **loc,
+            "in_nama": cctv_by_code.get(loc["in_code"], {}).get("nama_cctv", loc["in_code"]),
+            "out_nama": cctv_by_code.get(loc["out_code"], {}).get("nama_cctv", loc["out_code"]),
+        }
+        for loc in LAPHAR_LOCATIONS
+    ]
+
+    periods_meta = [
+        {
+            "key": p["key"],
+            "label": p["label"],
+            "start_date": p["start_date"].isoformat(),
+            "end_date": p["end_date"].isoformat(),
+        }
+        for p in NATARU_PERIODS.values()
+    ]
+
+    result = {
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": PEOPLE_DB_NAME,
+        "table_name": (
+            f"{tbl_name} + summary_traffic_counting (1-8 Jan 2025)" if fallback_used else tbl_name
+        ),
+        "periode": period_key,
+        "periode_label": period_cfg["label"],
+        "start_date": start_dt.isoformat(),
+        "end_date": end_dt.isoformat(),
+        "period_options": periods_meta,
+        "jenis_kendaraan": jenis_filter,
+        "jenis_options": jenis_options,
+        "locations": locations_out,
+        "rows": rows,
+        "totals": {
+            "by_location": totals_by_loc,
+            "jumlah_masuk": grand_masuk,
+            "jumlah_keluar": grand_keluar,
+        },
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+    return result
 
 
 # ---------------------------------------------------------------------------
