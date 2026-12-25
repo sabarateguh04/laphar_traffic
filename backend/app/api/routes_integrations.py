@@ -3131,10 +3131,15 @@ async def generate_history_nataru_jogja_infografis():
 
     def _call_alesha() -> dict[str, Any]:
         ctx = ssl._create_unverified_context()
+        ua = "LapharTraffic/1.0"
         req = urllib.request.Request(
             gen_url,
             data=b"{}",
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": ua,
+            },
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=120, context=ctx) as resp:
@@ -3147,7 +3152,7 @@ async def generate_history_nataru_jogja_infografis():
             raise RuntimeError("Alesha API tidak mengembalikan download_url infografis.")
 
         full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
-        img_req = urllib.request.Request(full_img_url, method="GET")
+        img_req = urllib.request.Request(full_img_url, headers={"User-Agent": ua}, method="GET")
         with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
             png_bytes = img_resp.read()
 
