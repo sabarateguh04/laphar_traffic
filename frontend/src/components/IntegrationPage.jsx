@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import HistoryNataruJogjaPanel from "./HistoryNataruJogjaPanel.jsx";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
@@ -16,10 +16,37 @@ import {
   testIntegrationServer,
 } from "../services/api.js";
 
-/** Halaman "Integrasi" — sub-menu Laphar Traffic, People Mobility, API, serta Server & Query (khusus admin). */
+const OTHER_MENU_GROUPS = [
+  {
+    group: "Laphar Traffic",
+    items: [
+      { id: "laphar_realtime", label: "Laphar Traffic Realtime" },
+      { id: "laphar", label: "Laphar Traffic per-jam" },
+      { id: "laphar_api", label: "Laphar Traffic - API" },
+    ],
+  },
+  {
+    group: "People Mobility",
+    items: [
+      { id: "people", label: "People Mobility" },
+      { id: "people_api", label: "People Mobility - API" },
+    ],
+  },
+  {
+    group: "SM-ANALITIK",
+    items: [
+      { id: "sm_analitik", label: "SM-ANALITIK" },
+      { id: "sm_analitik_api", label: "SM-ANALITIK - API" },
+    ],
+  },
+];
+
+/** Halaman "Integrasi" — default History Nataru Jogja, menu lainnya di dropdown. */
 export default function IntegrationPage({ userRole = "operator" }) {
   const isAdmin = userRole === "admin";
-  const [tab, setTab] = useState("laphar_realtime"); // "laphar_realtime" | "laphar" | "laphar_api" | "history_nataru" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
+  const [tab, setTab] = useState("history_nataru"); // "history_nataru" | "laphar_realtime" | "laphar" | "laphar_api" | "people" | "people_api" | "sm_analitik" | "sm_analitik_api" | "server"
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
   const [servers, setServers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -47,9 +74,27 @@ export default function IntegrationPage({ userRole = "operator" }) {
 
   useEffect(() => {
     if (!isAdmin && tab === "server") {
-      setTab("laphar_realtime");
+      setTab("history_nataru");
     }
   }, [isAdmin, tab]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutside(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    }
+    function handleEsc(e) {
+      if (e.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!isAdmin) {
@@ -218,40 +263,92 @@ export default function IntegrationPage({ userRole = "operator" }) {
     return t.name.toLowerCase().includes(q) || t.schema.toLowerCase().includes(q);
   });
 
+  const allOtherGroups = isAdmin
+    ? [...OTHER_MENU_GROUPS, { group: "Admin", items: [{ id: "server", label: "Server & Query" }] }]
+    : OTHER_MENU_GROUPS;
+  const activeOtherItem = allOtherGroups.flatMap((g) => g.items).find((it) => it.id === tab) || null;
+
   return (
     <div className="flex-1 overflow-y-auto p-2">
       <div className="flex flex-col gap-2">
-        <div className="panel px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
-          <div className="seg flex-wrap">
-            <button type="button" data-on={tab === "laphar_realtime"} onClick={() => setTab("laphar_realtime")}>
-              Laphar Traffic Realtime
-            </button>
-            <button type="button" data-on={tab === "laphar"} onClick={() => setTab("laphar")}>
-              Laphar Traffic per-jam
-            </button>
-            <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
-              Laphar Traffic - API
-            </button>
-            <button type="button" data-on={tab === "people"} onClick={() => setTab("people")}>
-              People Mobility
-            </button>
-            <button type="button" data-on={tab === "people_api"} onClick={() => setTab("people_api")}>
-              People Mobility - API
-            </button>
-            <button type="button" data-on={tab === "sm_analitik"} onClick={() => setTab("sm_analitik")}>
-              SM-ANALITIK
-            </button>
-            <button type="button" data-on={tab === "sm_analitik_api"} onClick={() => setTab("sm_analitik_api")}>
-              SM-ANALITIK - API
-            </button>
-            {isAdmin && (
-              <button type="button" data-on={tab === "server"} onClick={() => setTab("server")}>
-                Server &amp; Query
+        <div className="panel relative z-30 px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="seg">
+              <button
+                type="button"
+                data-on={tab === "history_nataru"}
+                onClick={() => {
+                  setTab("history_nataru");
+                  setMenuOpen(false);
+                }}
+              >
+                History Nataru Jogja
               </button>
-            )}
-            <button type="button" data-on={tab === "history_nataru"} onClick={() => setTab("history_nataru")}>
-              History Nataru Jogja
-            </button>
+            </div>
+
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+                className={`h-7 px-3 rounded border text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeOtherItem
+                    ? "border-[#2f6fed]/70 bg-[#243044] text-[#f4f7fb] font-semibold"
+                    : "border-[#2a3240] bg-[#0e1218] text-[#9aa7b8] hover:text-white hover:border-[#3b475c]"
+                }`}
+              >
+                <span>{activeOtherItem ? activeOtherItem.label : "Menu Lainnya"}</span>
+                <svg
+                  className={`w-3.5 h-3.5 text-[#8b97a8] transition-transform ${menuOpen ? "rotate-180" : ""}`}
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              {menuOpen && (
+                <div className="absolute left-0 mt-1.5 w-60 rounded-md border border-[#334055] bg-[#141922] shadow-xl py-1.5 z-40">
+                  {allOtherGroups.map((grp, gIdx) => (
+                    <div key={grp.group} className={gIdx > 0 ? "mt-1 pt-1 border-t border-[#232a36]" : ""}>
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#6d788a]">
+                        {grp.group}
+                      </div>
+                      {grp.items.map((item) => {
+                        const selected = item.id === tab;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setTab(item.id);
+                              setMenuOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
+                              selected
+                                ? "bg-[#243044] text-white font-semibold"
+                                : "text-[#c5d0dc] hover:bg-[#1b2230] hover:text-white"
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                selected ? "bg-[#3d7eff]" : "bg-transparent"
+                              }`}
+                            />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           <span className="text-[11px] text-[#6d788a]">
             {tab === "server" && isAdmin
@@ -263,9 +360,9 @@ export default function IntegrationPage({ userRole = "operator" }) {
               : tab === "people_api"
               ? "Dokumentasi & contoh JSON API People Mobility untuk integrasi pihak lain"
               : tab === "sm_analitik"
-              ? "Daftar CCTV semua source SM-*"
+              ? "Daftar CCTV semua source SM-* & Kodal"
               : tab === "sm_analitik_api"
-              ? "Dokumentasi & live test API GET /get-cctv"
+              ? "Dokumentasi & live test API /get-cctv, /daily/traffic, /daily/people"
               : tab === "history_nataru"
               ? "History Nataru Jogja (Operasi Lilin 2024, 2025, 2026)"
               : tab === "laphar"
