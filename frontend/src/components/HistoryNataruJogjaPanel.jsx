@@ -9,7 +9,7 @@ import {
 } from "../services/api.js";
 
 const DEFAULT_PERIODS = [
-  { key: "2024-2025", label: "OPERASI LILIN 2024", start_date: "2024-12-21", end_date: "2025-01-02" },
+  { key: "2024-2025", label: "OPERASI LILIN 2024", start_date: "2024-12-28", end_date: "2025-01-09" },
   { key: "2025-2026", label: "OPERASI LILIN 2025", start_date: "2025-12-20", end_date: "2026-01-02" },
   { key: "2026-2027", label: "OPERASI LILIN 2026", start_date: "2026-12-23", end_date: "2027-01-03" },
 ];

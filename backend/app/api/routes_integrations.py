@@ -715,11 +715,11 @@ NATARU_PERIODS: dict[str, dict[str, Any]] = {
     "2024-2025": {
         "key": "2024-2025",
         "label": "OPERASI LILIN 2024",
-        "start_date": datetime.date(2024, 12, 21),
-        "end_date": datetime.date(2025, 1, 2),
+        "start_date": datetime.date(2024, 12, 28),
+        "end_date": datetime.date(2025, 1, 9),
         "table": "summary_traffic_category",
         "fallback_counting_start": datetime.date(2025, 1, 1),
-        "fallback_counting_end": datetime.date(2025, 1, 2),
+        "fallback_counting_end": datetime.date(2025, 1, 8),
     },
     "2025-2026": {
         "key": "2025-2026",
@@ -934,7 +934,7 @@ def _compute_history_nataru_jogja(
         "server_name": server["name"],
         "db_name": PEOPLE_DB_NAME,
         "table_name": (
-            f"{tbl_name} + summary_traffic_counting (1-2 Jan 2025)" if fallback_used else tbl_name
+            f"{tbl_name} + summary_traffic_counting (1-8 Jan 2025)" if fallback_used else tbl_name
         ),
         "periode": period_key,
         "periode_label": period_cfg["label"],
@@ -1478,7 +1478,7 @@ def _compute_history_nataru_full_period(
         "durasi_hari": (end_dt - start_dt).days + 1,
         "traffic": {
             "table_name": (
-                f"{tbl_name} + summary_traffic_counting (1-2 Jan 2025)" if fallback_used else tbl_name
+                f"{tbl_name} + summary_traffic_counting (1-8 Jan 2025)" if fallback_used else tbl_name
             ),
             "categories": cat_keys,
             "locations": traffic_locations_out,
