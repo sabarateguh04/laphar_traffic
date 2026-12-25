@@ -1168,6 +1168,408 @@ def _compute_history_nataru_jogja_people(
     }
 
 
+NATARU_PERIODE_ALIASES: dict[str, str] = {
+    "2024": "2024-2025",
+    "2024-2025": "2024-2025",
+    "2025": "2025-2026",
+    "2025-2026": "2025-2026",
+    "2026": "2026-2027",
+    "2026-2027": "2026-2027",
+}
+
+
+def _compute_history_nataru_full_period(
+    period_key: str, period_cfg: dict[str, Any]
+) -> dict[str, Any]:
+    """Gabungan Counting Traffic (dengan klasifikasi kendaraan) + Counting People (dengan klasifikasi gender) per periode."""
+    server = _find_server(LAPHAR_SERVER_ID)
+    started = time.perf_counter()
+    start_dt = period_cfg["start_date"]
+    end_dt = period_cfg["end_date"]
+    tbl_name = period_cfg["table"]
+
+    in_codes = {loc["in_code"] for loc in LAPHAR_LOCATIONS}
+    out_codes = {loc["out_code"] for loc in LAPHAR_LOCATIONS}
+
+    try:
+        # 1. Metadata 20 CCTV + mapping car_type -> jenis_kendaraan dari sm_master_data
+        with _connect(server, LAPHAR_DB_NAME) as conn_master:
+            with conn_master.transaction():
+                conn_master.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn_master.execute("SET LOCAL statement_timeout = 15000")
+                cctv_by_code, jenis_options = _fetch_laphar_metadata(conn_master)
+                name_rows = conn_master.execute(
+                    """
+                    SELECT split_part(nama_cctv, ' ', 1) AS code, nama_cctv
+                    FROM public.tbl_cctv
+                    WHERE split_part(nama_cctv, ' ', 1) = ANY(%s)
+                    """,
+                    (LAPHAR_CODES,),
+                ).fetchall()
+                car_map_rows = conn_master.execute(
+                    """
+                    SELECT d.codetype, m.jenis_kendaraan
+                    FROM public.dahua_car_type d
+                    INNER JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                    WHERE d.codetype IS NOT NULL AND m.jenis_kendaraan IS NOT NULL
+                    """
+                ).fetchall()
+
+        exact_names = sorted({r[1] for r in name_rows if r[1]})
+        car_type_to_jenis: dict[str, str] = {
+            str(ct).strip(): _slug_key(str(jk))
+            for ct, jk in car_map_rows
+            if ct is not None and jk is not None
+        }
+        cat_keys: list[str] = []
+        cat_set: set[str] = set()
+        for j in jenis_options:
+            sk = _slug_key(j)
+            if sk not in cat_set:
+                cat_set.add(sk)
+                cat_keys.append(sk)
+
+        # 2. Query traffic + people di sm_integration dalam 1 koneksi
+        traffic_agg: list[tuple[Any, Any, Any, Any]] = []
+        fallback_agg: list[tuple[Any, Any, Any]] = []
+        people_agg: list[tuple[Any, Any, Any, Any]] = []
+        fallback_used = False
+
+        with _connect(server, PEOPLE_DB_NAME) as conn_int:
+            with conn_int.transaction():
+                conn_int.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn_int.execute("SET LOCAL statement_timeout = 60000")
+
+                if exact_names:
+                    traffic_agg = conn_int.execute(
+                        f"""
+                        SELECT
+                            ctddate,
+                            split_part(channel_name, ' ', 1) AS code,
+                            COALESCE(NULLIF(TRIM(car_type), ''), 'LAINNYA') AS car_type,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM public.{tbl_name}
+                        WHERE ctddate BETWEEN %s AND %s
+                          AND channel_name = ANY(%s)
+                        GROUP BY ctddate, split_part(channel_name, ' ', 1), COALESCE(NULLIF(TRIM(car_type), ''), 'LAINNYA')
+                        """,
+                        (start_dt, end_dt, exact_names),
+                    ).fetchall()
+
+                    if "fallback_counting_start" in period_cfg and "fallback_counting_end" in period_cfg:
+                        fallback_agg = conn_int.execute(
+                            """
+                            SELECT
+                                ctddate,
+                                split_part(channel_name, ' ', 1) AS code,
+                                COALESCE(SUM(jml), 0)::bigint AS total
+                            FROM public.summary_traffic_counting
+                            WHERE ctddate BETWEEN %s AND %s
+                              AND channel_name = ANY(%s)
+                            GROUP BY ctddate, split_part(channel_name, ' ', 1)
+                            """,
+                            (
+                                period_cfg["fallback_counting_start"],
+                                period_cfg["fallback_counting_end"],
+                                exact_names,
+                            ),
+                        ).fetchall()
+                        if fallback_agg:
+                            fallback_used = True
+
+                start_id, end_id = _find_human_body_rowid_range(conn_int, start_dt, end_dt)
+                if start_id is not None and end_id is not None:
+                    pad = 50000
+                    people_agg = conn_int.execute(
+                        """
+                        SELECT
+                            ctddate,
+                            channel_name,
+                            COALESCE(gender, '0') AS gender,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM public.summary_human_body
+                        WHERE rowid BETWEEN %s AND %s
+                          AND ctddate BETWEEN %s AND %s
+                        GROUP BY ctddate, channel_name, COALESCE(gender, '0')
+                        """,
+                        (max(0, start_id - pad), end_id + pad, start_dt, end_dt),
+                    ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Public endpoint DB error (history nataru full API): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data API History Nataru Jogja dari database"),
+        ) from exc
+
+    # ---- Proses Traffic (per tanggal, lokasi, & klasifikasi kendaraan) ----
+    tr_loc_counts: dict[tuple[datetime.date, str], int] = {}
+    tr_cat_counts: dict[tuple[datetime.date, str, str], int] = {}  # (date, cat_slug, 'masuk'|'keluar')
+
+    for dt_val, code, raw_ct, total in traffic_agg:
+        if dt_val is None or not code:
+            continue
+        t_int = int(total or 0)
+        tr_loc_counts[(dt_val, code)] = tr_loc_counts.get((dt_val, code), 0) + t_int
+        direction = "masuk" if code in in_codes else ("keluar" if code in out_codes else None)
+        if direction:
+            ct_str = str(raw_ct or "").strip()
+            cat_slug = car_type_to_jenis.get(ct_str) or "lainnya"
+            if cat_slug not in cat_set:
+                cat_set.add(cat_slug)
+                cat_keys.append(cat_slug)
+            ck = (dt_val, cat_slug, direction)
+            tr_cat_counts[ck] = tr_cat_counts.get(ck, 0) + t_int
+
+    for dt_val, code, total in fallback_agg:
+        if dt_val is None or not code:
+            continue
+        t_int = int(total or 0)
+        tr_loc_counts[(dt_val, code)] = tr_loc_counts.get((dt_val, code), 0) + t_int
+        direction = "masuk" if code in in_codes else ("keluar" if code in out_codes else None)
+        if direction:
+            cat_slug = "tanpa_klasifikasi"
+            if cat_slug not in cat_set:
+                cat_set.add(cat_slug)
+                cat_keys.append(cat_slug)
+            ck = (dt_val, cat_slug, direction)
+            tr_cat_counts[ck] = tr_cat_counts.get(ck, 0) + t_int
+
+    tr_totals_by_loc = {loc["key"]: {"masuk": 0, "keluar": 0, "total": 0} for loc in LAPHAR_LOCATIONS}
+    tr_totals_by_cat = {ck: {"masuk": 0, "keluar": 0, "total": 0} for ck in cat_keys}
+    tr_grand_masuk = 0
+    tr_grand_keluar = 0
+    traffic_rows: list[dict[str, Any]] = []
+
+    # ---- Proses People (per tanggal, 6 lokasi, & klasifikasi gender) ----
+    ppl_cell: dict[tuple[datetime.date, str, str], int] = {}
+    channels_by_site: dict[str, set[str]] = {site["key"]: set() for site in COUNTING_REPORT_SITES}
+    for dt_val, ch, g_code, total in people_agg:
+        if dt_val is None or not ch:
+            continue
+        site_key = _assign_counting_site(ch)
+        if not site_key:
+            continue
+        g_norm = str(g_code).strip()
+        if g_norm not in PEOPLE_GENDER_MAP:
+            g_norm = "0"
+        t_int = int(total or 0)
+        channels_by_site[site_key].add(ch)
+        if t_int == 0:
+            continue
+        pk = (dt_val, site_key, g_norm)
+        ppl_cell[pk] = ppl_cell.get(pk, 0) + t_int
+
+    ppl_totals_by_loc = {
+        site["key"]: {"pria": 0, "wanita": 0, "tidak_teridentifikasi": 0, "total": 0}
+        for site in COUNTING_REPORT_SITES
+    }
+    ppl_grand_pria = 0
+    ppl_grand_wanita = 0
+    ppl_grand_unknown = 0
+    people_rows: list[dict[str, Any]] = []
+
+    cur = start_dt
+    day_idx = 1
+    while cur <= end_dt:
+        # Traffic row
+        t_by_loc: dict[str, dict[str, int]] = {}
+        row_m = 0
+        row_k = 0
+        for loc in LAPHAR_LOCATIONS:
+            m_val = tr_loc_counts.get((cur, loc["in_code"]), 0)
+            k_val = tr_loc_counts.get((cur, loc["out_code"]), 0)
+            t_by_loc[loc["key"]] = {"masuk": m_val, "keluar": k_val, "total": m_val + k_val}
+            row_m += m_val
+            row_k += k_val
+            tr_totals_by_loc[loc["key"]]["masuk"] += m_val
+            tr_totals_by_loc[loc["key"]]["keluar"] += k_val
+            tr_totals_by_loc[loc["key"]]["total"] += m_val + k_val
+
+        t_klas: dict[str, dict[str, int]] = {}
+        for ck in cat_keys:
+            cm = tr_cat_counts.get((cur, ck, "masuk"), 0)
+            ck_val = tr_cat_counts.get((cur, ck, "keluar"), 0)
+            t_klas[ck] = {"masuk": cm, "keluar": ck_val, "total": cm + ck_val}
+            tr_totals_by_cat[ck]["masuk"] += cm
+            tr_totals_by_cat[ck]["keluar"] += ck_val
+            tr_totals_by_cat[ck]["total"] += cm + ck_val
+
+        tr_grand_masuk += row_m
+        tr_grand_keluar += row_k
+        traffic_rows.append(
+            {
+                "day_index": day_idx,
+                "date": cur.isoformat(),
+                "by_location": t_by_loc,
+                "klasifikasi": t_klas,
+                "jumlah_masuk": row_m,
+                "jumlah_keluar": row_k,
+                "total": row_m + row_k,
+            }
+        )
+
+        # People row
+        p_by_loc: dict[str, dict[str, int]] = {}
+        rp = rw = ru = 0
+        for site in COUNTING_REPORT_SITES:
+            p = ppl_cell.get((cur, site["key"], "1"), 0)
+            w = ppl_cell.get((cur, site["key"], "2"), 0)
+            u = ppl_cell.get((cur, site["key"], "0"), 0)
+            p_by_loc[site["key"]] = {
+                "pria": p,
+                "wanita": w,
+                "tidak_teridentifikasi": u,
+                "total": p + w + u,
+            }
+            rp += p
+            rw += w
+            ru += u
+            ppl_totals_by_loc[site["key"]]["pria"] += p
+            ppl_totals_by_loc[site["key"]]["wanita"] += w
+            ppl_totals_by_loc[site["key"]]["tidak_teridentifikasi"] += u
+            ppl_totals_by_loc[site["key"]]["total"] += p + w + u
+
+        ppl_grand_pria += rp
+        ppl_grand_wanita += rw
+        ppl_grand_unknown += ru
+        people_rows.append(
+            {
+                "day_index": day_idx,
+                "date": cur.isoformat(),
+                "by_location": p_by_loc,
+                "klasifikasi": {
+                    "pria": rp,
+                    "wanita": rw,
+                    "tidak_teridentifikasi": ru,
+                    "total": rp + rw + ru,
+                },
+            }
+        )
+
+        cur += datetime.timedelta(days=1)
+        day_idx += 1
+
+    traffic_locations_out = [
+        {
+            **loc,
+            "in_nama": cctv_by_code.get(loc["in_code"], {}).get("nama_cctv", loc["in_code"]),
+            "out_nama": cctv_by_code.get(loc["out_code"], {}).get("nama_cctv", loc["out_code"]),
+        }
+        for loc in LAPHAR_LOCATIONS
+    ]
+    people_locations_out = [
+        {
+            "key": site["key"],
+            "label": site["label"],
+            "match": site["match"],
+            "cctv_count": len(channels_by_site[site["key"]]),
+            "channels": sorted(channels_by_site[site["key"]]),
+        }
+        for site in COUNTING_REPORT_SITES
+    ]
+
+    return {
+        "periode": period_key,
+        "periode_label": period_cfg["label"],
+        "start_date": start_dt.isoformat(),
+        "end_date": end_dt.isoformat(),
+        "durasi_hari": (end_dt - start_dt).days + 1,
+        "traffic": {
+            "table_name": (
+                f"{tbl_name} + summary_traffic_counting (1-2 Jan 2025)" if fallback_used else tbl_name
+            ),
+            "categories": cat_keys,
+            "locations": traffic_locations_out,
+            "rows": traffic_rows,
+            "totals": {
+                "by_location": tr_totals_by_loc,
+                "klasifikasi": tr_totals_by_cat,
+                "jumlah_masuk": tr_grand_masuk,
+                "jumlah_keluar": tr_grand_keluar,
+                "total": tr_grand_masuk + tr_grand_keluar,
+            },
+        },
+        "people": {
+            "table_name": PEOPLE_TABLE_NAME,
+            "gender_mapping": PEOPLE_GENDER_MAP,
+            "locations": people_locations_out,
+            "rows": people_rows,
+            "totals": {
+                "by_location": ppl_totals_by_loc,
+                "klasifikasi": {
+                    "pria": ppl_grand_pria,
+                    "wanita": ppl_grand_wanita,
+                    "tidak_teridentifikasi": ppl_grand_unknown,
+                    "total": ppl_grand_pria + ppl_grand_wanita + ppl_grand_unknown,
+                },
+            },
+        },
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+def fetch_history_nataru_api_response(periode: Optional[str] = "all") -> dict[str, Any]:
+    """Endpoint publik gabungan History Nataru Jogja (Traffic + Klasifikasi Kendaraan & People + Klasifikasi Gender)."""
+    started = time.perf_counter()
+    raw = (periode or "all").strip().lower()
+    today = datetime.date.today()
+
+    if not raw or raw == "all":
+        target_keys = list(NATARU_PERIODS.keys())
+        periode_out = "all"
+    else:
+        mapped = NATARU_PERIODE_ALIASES.get(raw)
+        if not mapped or mapped not in NATARU_PERIODS:
+            raise HTTPException(
+                status_code=400,
+                detail="Parameter periode tidak valid. Pilihan: all, 2024-2025 (atau 2024), 2025-2026 (atau 2025), 2026-2027 (atau 2026)",
+            )
+        target_keys = [mapped]
+        periode_out = mapped
+
+    periods_data: list[dict[str, Any]] = []
+    for pkey in target_keys:
+        pcfg = NATARU_PERIODS[pkey]
+        ckey = f"full_v1__{pkey}__{pcfg['start_date'].isoformat()}__{pcfg['end_date'].isoformat()}"
+        item = _cached_fetch(
+            "history_nataru_jogja_api",
+            ckey,
+            is_backdate=pcfg["end_date"] < today,
+            compute_fn=lambda k=pkey, cfg=pcfg: _compute_history_nataru_full_period(k, cfg),
+            live_ttl_sec=15.0,
+        )
+        periods_data.append(item)
+
+    return {
+        "sumber": "DB DIY",
+        "periode": periode_out,
+        "available_periods": [
+            {
+                "key": p["key"],
+                "label": p["label"],
+                "start_date": p["start_date"].isoformat(),
+                "end_date": p["end_date"].isoformat(),
+                "durasi_hari": (p["end_date"] - p["start_date"]).days + 1,
+            }
+            for p in NATARU_PERIODS.values()
+        ],
+        "data": periods_data,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
+
+
+@router.get("/history-nataru-jogja/api")
+def get_history_nataru_jogja_api(
+    periode: str = Query(
+        "all",
+        description="Filter periode: all, 2024-2025 (2024), 2025-2026 (2025), atau 2026-2027 (2026)",
+    ),
+):
+    return fetch_history_nataru_api_response(periode=periode)
+
+
 # ---------------------------------------------------------------------------
 # People Mobility (summary_human_body di sm_integration + metadata tbl_cctv)
 # ---------------------------------------------------------------------------

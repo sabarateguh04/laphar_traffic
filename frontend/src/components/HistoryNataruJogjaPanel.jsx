@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import ExcelJS from "exceljs";
-import { getHistoryNataruJogja, getHistoryNataruJogjaPeople } from "../services/api.js";
+import {
+  getHistoryNataruJogja,
+  getHistoryNataruJogjaApi,
+  getHistoryNataruJogjaPeople,
+} from "../services/api.js";
 
 const DEFAULT_PERIODS = [
   { key: "2024-2025", label: "OPERASI LILIN 2024", start_date: "2024-12-21", end_date: "2025-01-02" },
@@ -174,6 +178,47 @@ export default function HistoryNataruJogjaPanel() {
   const [peopleExporting, setPeopleExporting] = useState("");
   const [showPeopleCctvList, setShowPeopleCctvList] = useState(false);
   const peopleTableRef = useRef(null);
+
+  // API panel state
+  const [showApiPanel, setShowApiPanel] = useState(false);
+  const [apiPeriode, setApiPeriode] = useState("all");
+  const [apiData, setApiData] = useState(null);
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState("");
+  const [apiCopied, setApiCopied] = useState("");
+
+  async function loadApiPreview(targetPeriode = apiPeriode) {
+    setApiLoading(true);
+    setApiError("");
+    try {
+      const res = await getHistoryNataruJogjaApi({ periode: targetPeriode });
+      setApiData(res);
+    } catch (err) {
+      setApiError(err.message || "Gagal memuat API History Nataru Jogja");
+    } finally {
+      setApiLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (showApiPanel) {
+      loadApiPreview(apiPeriode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showApiPanel, apiPeriode]);
+
+  async function copyApiText(text, key) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setApiCopied(key);
+      setTimeout(() => setApiCopied((prev) => (prev === key ? "" : prev)), 1800);
+    } catch {
+      // ignore clipboard error
+    }
+  }
+
+  const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:4011";
+  const apiUrl = `${originUrl}/history-nataru-jogja?periode=${encodeURIComponent(apiPeriode)}`;
 
   async function load(targetPeriode = periode, targetJenis = jenisKendaraan) {
     setLoading(true);
@@ -824,6 +869,17 @@ export default function HistoryNataruJogjaPanel() {
           )}
           <button
             type="button"
+            onClick={() => setShowApiPanel((v) => !v)}
+            className={`h-8 px-3 rounded border text-xs font-medium ${
+              showApiPanel
+                ? "border-[#2f6fed] bg-[#2f6fed]/20 text-white"
+                : "border-[#2a3240] bg-[#1a2333] text-[#d7dee8] hover:bg-[#243044]"
+            }`}
+          >
+            {showApiPanel ? "Tutup API JSON" : "API JSON"}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowCctvList((v) => !v)}
             className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044]"
           >
@@ -842,6 +898,94 @@ export default function HistoryNataruJogjaPanel() {
           </button>
         </div>
       </div>
+
+      {showApiPanel && (
+        <div className="panel p-4 flex flex-col gap-3 border-[#2f6fed]/40">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h3 className="kicker">API History Nataru Jogja (Traffic + Klasifikasi Kendaraan &amp; People + Klasifikasi Gender)</h3>
+              <p className="text-[11px] text-[#6d788a] mt-0.5">
+                Endpoint publik read-only untuk konsumsi eksternal. Parameter <code className="bg-[#0e1218] px-1 rounded">periode</code>:{" "}
+                <code className="bg-[#0e1218] px-1 rounded">all</code>,{" "}
+                <code className="bg-[#0e1218] px-1 rounded">2024-2025</code> (atau <code className="bg-[#0e1218] px-1 rounded">2024</code>),{" "}
+                <code className="bg-[#0e1218] px-1 rounded">2025-2026</code> (<code className="bg-[#0e1218] px-1 rounded">2025</code>),{" "}
+                <code className="bg-[#0e1218] px-1 rounded">2026-2027</code> (<code className="bg-[#0e1218] px-1 rounded">2026</code>).
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <select
+                value={apiPeriode}
+                onChange={(e) => setApiPeriode(e.target.value)}
+                className="field w-auto text-xs"
+              >
+                <option value="all">all (Semua 3 Periode)</option>
+                {periodOptions.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.key} ({p.label})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => loadApiPreview(apiPeriode)}
+                disabled={apiLoading}
+                className="h-8 px-3 rounded bg-[#2f6fed] text-xs font-semibold text-white hover:bg-[#3d7eff] disabled:opacity-50"
+              >
+                {apiLoading ? "Memuat..." : "Test Live"}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 bg-[#0e1218] border border-[#2a3240] rounded px-3 py-2 flex-wrap">
+            <span className="px-1.5 py-0.5 rounded bg-[#2f6fed]/20 border border-[#2f6fed]/50 font-mono text-[11px] font-semibold text-blue-200">
+              GET
+            </span>
+            <code className="font-mono text-xs text-[#e7edf5] break-all flex-1">{apiUrl}</code>
+            <button
+              type="button"
+              onClick={() => copyApiText(apiUrl, "url")}
+              className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044]"
+            >
+              {apiCopied === "url" ? "Tersalin" : "Copy URL"}
+            </button>
+            <button
+              type="button"
+              onClick={() => copyApiText(`curl -s "${apiUrl}"`, "curl")}
+              className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044]"
+            >
+              {apiCopied === "curl" ? "Tersalin" : "Copy cURL"}
+            </button>
+            {apiData && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadBlob(
+                    `history-nataru-jogja-api-${apiPeriode}.json`,
+                    new Blob([JSON.stringify(apiData, null, 2)], { type: "application/json;charset=utf-8;" })
+                  )
+                }
+                className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044]"
+              >
+                Download JSON
+              </button>
+            )}
+          </div>
+
+          {apiError && (
+            <div className="px-3 py-2 rounded border border-red-500/40 bg-red-500/10 text-xs text-red-300">
+              {apiError}
+            </div>
+          )}
+
+          {apiLoading ? (
+            <div className="text-xs text-[#8b97a8]">Memuat response JSON...</div>
+          ) : apiData ? (
+            <pre className="p-3 rounded bg-[#0e1218] border border-[#2a3240] text-xs font-mono text-[#c5d0dc] overflow-auto max-h-96">
+              {JSON.stringify(apiData, null, 2)}
+            </pre>
+          ) : null}
+        </div>
+      )}
 
       <div className="panel p-2 flex items-center gap-1.5 flex-wrap">
         <span className="text-[11px] text-[#8b97a8] mr-1">Download Counting Traffic</span>

@@ -92,6 +92,16 @@ def get_daily_people_root(
     )
 
 
+@app.get("/history-nataru-jogja")
+def get_history_nataru_jogja_root(
+    periode: str = Query(
+        default="all",
+        description="Filter periode: all, 2024-2025 (2024), 2025-2026 (2025), atau 2026-2027 (2026)",
+    ),
+):
+    return routes_integrations.fetch_history_nataru_api_response(periode=periode)
+
+
 @app.get("/stream/rtsp")
 async def get_stream_rtsp_root(
     request: Request,
