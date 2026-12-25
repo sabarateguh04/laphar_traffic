@@ -57,5 +57,9 @@ class Settings:
         "yes",
     )
 
+    ALESHA_API_URL: str = (
+        os.getenv("ALESHA_API_URL") or "http://127.0.0.1:8000"
+    ).strip().rstrip("/")
+
 
 settings = Settings()

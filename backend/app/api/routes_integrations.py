@@ -3111,3 +3111,73 @@ async def get_stream_rtsp_api(
     nama_cctv: str = Query(..., description="Nama CCTV sesuai field nama_cctv dari /get-cctv"),
 ):
     return await stream_rtsp_response(request=request, wilayah=wilayah, willayah=willayah, nama_cctv=nama_cctv)
+
+
+@router.post("/history-nataru-jogja/infografis")
+async def generate_history_nataru_jogja_infografis():
+    """
+    Proxy dinamis ke Alesha AI (`POST /api/reports/auto-schedule/jogja-nataru/generate`)
+    untuk membuat Infografis Perbandingan Operasi Lilin 2024–2026 SC Jogja secara live
+    (otomatis menyesuaikan jumlah hari berjalan H1..H_N, tanpa kirim WA).
+    """
+    import base64
+    import json as _json
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    alesha_base = settings.ALESHA_API_URL
+    gen_url = f"{alesha_base}/api/reports/auto-schedule/jogja-nataru/generate"
+
+    def _call_alesha() -> dict[str, Any]:
+        ctx = ssl._create_unverified_context()
+        req = urllib.request.Request(
+            gen_url,
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120, context=ctx) as resp:
+            body = _json.loads(resp.read().decode("utf-8"))
+
+        payload = body.get("data") or body
+        artifact = payload.get("artifact") or {}
+        dl_url = str(artifact.get("download_url") or "").strip()
+        if not dl_url:
+            raise RuntimeError("Alesha API tidak mengembalikan download_url infografis.")
+
+        full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
+        img_req = urllib.request.Request(full_img_url, method="GET")
+        with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
+            png_bytes = img_resp.read()
+
+        b64 = base64.b64encode(png_bytes).decode("ascii")
+        return {
+            "success": True,
+            "filename": artifact.get("filename") or "infografis_perbandingan_nataru_jogja_2024_2026.png",
+            "dimensions": artifact.get("dimensions") or "1600x1548",
+            "compare_days": payload.get("compare_days") or artifact.get("compare_days"),
+            "date_label": artifact.get("date_label") or "",
+            "summary": payload.get("summary") or {},
+            "prediction": payload.get("prediction") or {},
+            "image_data_url": f"data:image/png;base64,{b64}",
+        }
+
+    try:
+        return await asyncio.to_thread(_call_alesha)
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal generate infografis dari Alesha ({exc.code}): {err_body or exc.reason}",
+        ) from exc
+    except Exception as exc:
+        logger.warning("Generate Infografis History Nataru Jogja gagal: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal menghubungi layanan infografis Alesha ({alesha_base}): {exc}",
+        ) from exc

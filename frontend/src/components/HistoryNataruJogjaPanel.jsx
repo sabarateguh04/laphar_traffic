@@ -3,6 +3,7 @@ import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import ExcelJS from "exceljs";
 import {
+  generateHistoryNataruJogjaInfografis,
   getHistoryNataruJogja,
   getHistoryNataruJogjaApi,
   getHistoryNataruJogjaPeople,
@@ -186,6 +187,34 @@ export default function HistoryNataruJogjaPanel() {
   const [apiLoading, setApiLoading] = useState(false);
   const [apiError, setApiError] = useState("");
   const [apiCopied, setApiCopied] = useState("");
+
+  // Infografis Perbandingan Nataru (2024–2026) state
+  const [infoLoading, setInfoLoading] = useState(false);
+  const [infoError, setInfoError] = useState("");
+  const [infoResult, setInfoResult] = useState(null);
+  const [showInfoModal, setShowInfoModal] = useState(false);
+
+  async function handleGenerateInfografis() {
+    setInfoLoading(true);
+    setInfoError("");
+    try {
+      const res = await generateHistoryNataruJogjaInfografis();
+      setInfoResult(res);
+      setShowInfoModal(true);
+    } catch (err) {
+      setInfoError(err.message || "Gagal membuat Infografis Perbandingan Nataru");
+    } finally {
+      setInfoLoading(false);
+    }
+  }
+
+  function handleDownloadInfografis() {
+    if (!infoResult?.image_data_url) return;
+    const a = document.createElement("a");
+    a.href = infoResult.image_data_url;
+    a.download = infoResult.filename || "infografis_perbandingan_nataru_jogja_2024_2026.png";
+    a.click();
+  }
 
   async function loadApiPreview(targetPeriode = apiPeriode) {
     setApiLoading(true);
@@ -987,27 +1016,76 @@ export default function HistoryNataruJogjaPanel() {
         </div>
       )}
 
-      <div className="panel p-2 flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] text-[#8b97a8] mr-1">Download Counting Traffic</span>
-        {[
-          ["csv", "CSV", handleExportCsv],
-          ["xlsx", "Excel", handleExportExcel],
-          ["doc", "Word", handleExportWord],
-          ["pdf", "PDF", handleExportPdf],
-          ["jpg", "JPG", () => handleExportImage("jpg")],
-          ["png", "PNG", () => handleExportImage("png")],
-        ].map(([key, label, action]) => (
+      <div className="panel p-2 flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] text-[#8b97a8] mr-1">Download Counting Traffic</span>
+          {[
+            ["csv", "CSV", handleExportCsv],
+            ["xlsx", "Excel", handleExportExcel],
+            ["doc", "Word", handleExportWord],
+            ["pdf", "PDF", handleExportPdf],
+            ["jpg", "JPG", () => handleExportImage("jpg")],
+            ["png", "PNG", () => handleExportImage("png")],
+          ].map(([key, label, action]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={action}
+              disabled={exportDisabled}
+              className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044] disabled:opacity-50"
+            >
+              {exporting === key ? "Menyiapkan..." : label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {infoResult && !showInfoModal && (
+            <button
+              type="button"
+              onClick={() => setShowInfoModal(true)}
+              className="h-8 px-3 rounded border border-[#2f6fed]/50 bg-[#1a2333] text-xs font-medium text-blue-200 hover:bg-[#243044]"
+            >
+              Lihat Preview Terakhir
+            </button>
+          )}
           <button
-            key={key}
             type="button"
-            onClick={action}
-            disabled={exportDisabled}
-            className="h-8 px-3 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044] disabled:opacity-50"
+            onClick={handleGenerateInfografis}
+            disabled={infoLoading}
+            title="Generate Infografis Perbandingan Operasi Lilin 2024–2026 secara dinamis mengikuti hari berjalan (H1–H_N)"
+            className="h-8 px-3.5 rounded bg-gradient-to-r from-[#1d5bd6] to-[#2f6fed] hover:from-[#2563eb] hover:to-[#3b82f6] text-xs font-semibold text-white flex items-center gap-1.5 shadow-sm border border-[#60a5fa]/40 disabled:opacity-60"
           >
-            {exporting === key ? "Menyiapkan..." : label}
+            {infoLoading ? (
+              <>
+                <span className="inline-block w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                Membuat Infografis...
+              </>
+            ) : (
+              <>
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <path d="M7 16v-4M12 16V8M17 16v-6" />
+                </svg>
+                Generate Infografis Perbandingan Nataru (2024–2026)
+              </>
+            )}
           </button>
-        ))}
+        </div>
       </div>
+
+      {infoError && (
+        <div className="panel p-3 border-red-500/40 bg-red-500/10 text-xs text-red-300 flex items-center justify-between gap-2">
+          <span>{infoError}</span>
+          <button
+            type="button"
+            onClick={() => setInfoError("")}
+            className="text-[11px] underline text-red-200 hover:text-white"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="panel p-3 border-red-500/40 bg-red-500/10 text-xs text-red-300">{error}</div>
@@ -1421,6 +1499,62 @@ export default function HistoryNataruJogjaPanel() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {showInfoModal && infoResult && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowInfoModal(false)}
+        >
+          <div
+            className="bg-[#0f1623] border border-[#2a3852] rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[#22304a] flex items-center justify-between gap-3 flex-wrap bg-[#131d2e]">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  Infografis Perbandingan Operasi Lilin 2024–2026 (SC Jogja / DIY)
+                </h3>
+                <p className="text-[11px] text-[#8ea0b8] mt-0.5">
+                  Pembandingan otomatis H1–H{infoResult.compare_days || "?"} ({infoResult.compare_days || "?"} hari berjalan) ·{" "}
+                  {infoResult.date_label || "Live API"} · {infoResult.dimensions || "1600x1548"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleGenerateInfografis}
+                  disabled={infoLoading}
+                  className="h-8 px-3 rounded border border-[#2a3852] bg-[#1a2538] text-xs text-[#d7dee8] hover:bg-[#24324a] disabled:opacity-50"
+                >
+                  {infoLoading ? "Memperbarui..." : "Regenerate Terbaru"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadInfografis}
+                  className="h-8 px-3.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+                >
+                  Download PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowInfoModal(false)}
+                  className="h-8 px-3 rounded border border-[#2a3852] bg-[#1a2538] text-xs text-[#d7dee8] hover:bg-[#24324a]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-auto flex-1 flex items-start justify-center bg-[#0b1019]">
+              <img
+                src={infoResult.image_data_url}
+                alt="Infografis Perbandingan Operasi Lilin 2024-2026 SC Jogja"
+                className="max-w-full h-auto rounded-lg shadow-xl border border-[#1f2c44]"
+              />
+            </div>
           </div>
         </div>
       )}

@@ -76,6 +76,10 @@ export const getHistoryNataruJogjaApi = ({ periode = "all" } = {}) => {
   if (periode) params.set("periode", periode);
   return request(`/integrations/history-nataru-jogja/api?${params.toString()}`);
 };
+export const generateHistoryNataruJogjaInfografis = () =>
+  request("/integrations/history-nataru-jogja/infografis", {
+    method: "POST",
+  });
 
 // ---- People Mobility (summary_human_body) ----
 export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
