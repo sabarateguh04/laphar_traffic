@@ -3147,16 +3147,18 @@ async def generate_history_nataru_jogja_infografis():
 
         payload = body.get("data") or body
         artifact = payload.get("artifact") or {}
-        dl_url = str(artifact.get("download_url") or "").strip()
-        if not dl_url:
-            raise RuntimeError("Alesha API tidak mengembalikan download_url infografis.")
+        image_data_url = str(artifact.get("image_data_url") or "").strip()
+        if not image_data_url:
+            dl_url = str(artifact.get("download_url") or "").strip()
+            if not dl_url:
+                raise RuntimeError("Alesha API tidak mengembalikan image_data_url maupun download_url infografis.")
+            full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
+            img_req = urllib.request.Request(full_img_url, headers={"User-Agent": ua}, method="GET")
+            with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
+                png_bytes = img_resp.read()
+            b64 = base64.b64encode(png_bytes).decode("ascii")
+            image_data_url = f"data:image/png;base64,{b64}"
 
-        full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
-        img_req = urllib.request.Request(full_img_url, headers={"User-Agent": ua}, method="GET")
-        with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
-            png_bytes = img_resp.read()
-
-        b64 = base64.b64encode(png_bytes).decode("ascii")
         return {
             "success": True,
             "filename": artifact.get("filename") or "infografis_perbandingan_nataru_jogja_2024_2026.png",
@@ -3165,7 +3167,7 @@ async def generate_history_nataru_jogja_infografis():
             "date_label": artifact.get("date_label") or "",
             "summary": payload.get("summary") or {},
             "prediction": payload.get("prediction") or {},
-            "image_data_url": f"data:image/png;base64,{b64}",
+            "image_data_url": image_data_url,
         }
 
     try:
