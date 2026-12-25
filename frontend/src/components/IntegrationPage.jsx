@@ -232,9 +232,6 @@ export default function IntegrationPage({ userRole = "operator" }) {
             <button type="button" data-on={tab === "laphar_api"} onClick={() => setTab("laphar_api")}>
               Laphar Traffic - API
             </button>
-            <button type="button" data-on={tab === "history_nataru"} onClick={() => setTab("history_nataru")}>
-              History Nataru Jogja
-            </button>
             <button type="button" data-on={tab === "people"} onClick={() => setTab("people")}>
               People Mobility
             </button>
@@ -252,6 +249,9 @@ export default function IntegrationPage({ userRole = "operator" }) {
                 Server &amp; Query
               </button>
             )}
+            <button type="button" data-on={tab === "history_nataru"} onClick={() => setTab("history_nataru")}>
+              History Nataru Jogja
+            </button>
           </div>
           <span className="text-[11px] text-[#6d788a]">
             {tab === "server" && isAdmin
@@ -267,7 +267,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
               : tab === "sm_analitik_api"
               ? "Dokumentasi & live test API GET /get-cctv"
               : tab === "history_nataru"
-              ? "History Nataru Jogja (20 Des – 10 Jan per tahun)"
+              ? "History Nataru Jogja (Operasi Lilin 2024, 2025, 2026)"
               : tab === "laphar"
               ? "Laporan Traffic per-jam"
               : "Laporan Traffic Realtime"}

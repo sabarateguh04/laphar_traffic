@@ -714,34 +714,36 @@ def get_laphar_traffic(
 NATARU_PERIODS: dict[str, dict[str, Any]] = {
     "2024-2025": {
         "key": "2024-2025",
-        "label": "NATARU 2024/2025",
-        "start_date": datetime.date(2024, 12, 20),
-        "end_date": datetime.date(2025, 1, 10),
+        "label": "OPERASI LILIN 2024",
+        "start_date": datetime.date(2024, 12, 21),
+        "end_date": datetime.date(2025, 1, 2),
         "table": "summary_traffic_category",
         "fallback_counting_start": datetime.date(2025, 1, 1),
-        "fallback_counting_end": datetime.date(2025, 1, 8),
+        "fallback_counting_end": datetime.date(2025, 1, 2),
     },
     "2025-2026": {
         "key": "2025-2026",
-        "label": "NATARU 2025/2026",
+        "label": "OPERASI LILIN 2025",
         "start_date": datetime.date(2025, 12, 20),
-        "end_date": datetime.date(2026, 1, 10),
+        "end_date": datetime.date(2026, 1, 2),
         "table": "summary_traffic_categories",
     },
     "2026-2027": {
         "key": "2026-2027",
-        "label": "NATARU 2026/2027",
-        "start_date": datetime.date(2026, 12, 20),
-        "end_date": datetime.date(2027, 1, 10),
+        "label": "OPERASI LILIN 2026",
+        "start_date": datetime.date(2026, 12, 23),
+        "end_date": datetime.date(2027, 1, 3),
         "table": "summary_traffic_categories",
     },
 }
+
+
 @router.get("/history-nataru-jogja")
 def get_history_nataru_jogja(
-    periode: str = Query("2025-2026", description="Periode Nataru: 2024-2025, 2025-2026, atau 2026-2027"),
+    periode: str = Query("2025-2026", description="Periode Operasi Lilin: 2024-2025, 2025-2026, atau 2026-2027"),
     jenis_kendaraan: Optional[str] = Query(None, description="Filter jenis kendaraan dari mstr_jenis_kendaraan"),
 ):
-    """Rekap harian History Nataru Jogja (20 Des s/d 10 Jan) untuk 20 CCTV batas provinsi DIY."""
+    """Rekap harian History Nataru Jogja sesuai periode Operasi Lilin untuk 20 CCTV batas provinsi DIY."""
     period_key = (periode or "2025-2026").strip()
     period_cfg = NATARU_PERIODS.get(period_key)
     if not period_cfg:
@@ -751,7 +753,10 @@ def get_history_nataru_jogja(
         )
 
     jenis_filter = (jenis_kendaraan or "").strip() or None
-    cache_key = f"{period_key}__{jenis_filter or 'all'}"
+    cache_key = (
+        f"{period_key}__{period_cfg['start_date'].isoformat()}__{period_cfg['end_date'].isoformat()}"
+        f"__{jenis_filter or 'all'}"
+    )
     return _cached_fetch(
         "history_nataru_jogja",
         cache_key,
@@ -929,7 +934,7 @@ def _compute_history_nataru_jogja(
         "server_name": server["name"],
         "db_name": PEOPLE_DB_NAME,
         "table_name": (
-            f"{tbl_name} + summary_traffic_counting (1-8 Jan 2025)" if fallback_used else tbl_name
+            f"{tbl_name} + summary_traffic_counting (1-2 Jan 2025)" if fallback_used else tbl_name
         ),
         "periode": period_key,
         "periode_label": period_cfg["label"],
@@ -949,6 +954,218 @@ def _compute_history_nataru_jogja(
     }
 
     return result
+
+
+def _find_human_body_rowid_range(
+    conn, start_date: datetime.date, end_date: datetime.date
+) -> tuple[Optional[int], Optional[int]]:
+    """Binary search batas rowid untuk rentang [start_date, end_date] pada summary_human_body."""
+    bounds = conn.execute("SELECT MIN(rowid), MAX(rowid) FROM summary_human_body").fetchone()
+    if not bounds or bounds[0] is None or bounds[1] is None:
+        return None, None
+    lo, hi = int(bounds[0]), int(bounds[1])
+
+    def first_row_at_or_after(rid: int):
+        return conn.execute(
+            "SELECT rowid, ctddate FROM summary_human_body WHERE rowid >= %s ORDER BY rowid ASC LIMIT 1",
+            (rid,),
+        ).fetchone()
+
+    # Lower bound: rowid pertama dengan ctddate >= start_date
+    l, r = lo, hi
+    start_id: Optional[int] = None
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < start_date:
+            l = max(mid + 1, rid + 1)
+        else:
+            start_id = rid
+            r = mid - 1
+
+    if start_id is None:
+        return None, None
+
+    # Upper bound: rowid terakhir sebelum ctddate >= end_date + 1 hari
+    after_end = end_date + datetime.timedelta(days=1)
+    l, r = start_id, hi
+    end_id = hi
+    while l <= r:
+        mid = (l + r) // 2
+        row = first_row_at_or_after(mid)
+        if not row:
+            break
+        rid, dt = int(row[0]), row[1]
+        if dt is None or dt < after_end:
+            l = max(mid + 1, rid + 1)
+        else:
+            end_id = rid - 1
+            r = mid - 1
+
+    if end_id < start_id:
+        return None, None
+    return start_id, end_id
+
+
+@router.get("/history-nataru-jogja/people")
+def get_history_nataru_jogja_people(
+    periode: str = Query("2025-2026", description="Periode Operasi Lilin: 2024-2025, 2025-2026, atau 2026-2027"),
+):
+    """Rekap harian History Nataru Jogja (Counting People) untuk 6 lokasi Operasi Lilin."""
+    period_key = (periode or "2025-2026").strip()
+    period_cfg = NATARU_PERIODS.get(period_key)
+    if not period_cfg:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Parameter periode '{periode}' tidak valid. Pilihan: {', '.join(NATARU_PERIODS.keys())}",
+        )
+
+    cache_key = (
+        f"v2__{period_key}__{period_cfg['start_date'].isoformat()}__{period_cfg['end_date'].isoformat()}"
+    )
+    return _cached_fetch(
+        "history_nataru_jogja_people",
+        cache_key,
+        is_backdate=period_cfg["end_date"] < datetime.date.today(),
+        compute_fn=lambda: _compute_history_nataru_jogja_people(period_key, period_cfg),
+        live_ttl_sec=15.0,
+    )
+
+
+def _compute_history_nataru_jogja_people(
+    period_key: str, period_cfg: dict[str, Any]
+) -> dict[str, Any]:
+    server = _find_server(LAPHAR_SERVER_ID)
+    started = time.perf_counter()
+    start_dt = period_cfg["start_date"]
+    end_dt = period_cfg["end_date"]
+
+    try:
+        with _connect(server, PEOPLE_DB_NAME) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout = 45000")
+                start_id, end_id = _find_human_body_rowid_range(conn, start_dt, end_dt)
+                agg_rows = []
+                if start_id is not None and end_id is not None:
+                    pad = 50000
+                    agg_rows = conn.execute(
+                        """
+                        SELECT
+                            ctddate,
+                            channel_name,
+                            COALESCE(gender, '0') AS gender,
+                            COALESCE(SUM(jml), 0)::bigint AS total
+                        FROM public.summary_human_body
+                        WHERE rowid BETWEEN %s AND %s
+                          AND ctddate BETWEEN %s AND %s
+                          AND gender IN ('1', '2')
+                        GROUP BY ctddate, channel_name, COALESCE(gender, '0')
+                        """,
+                        (max(0, start_id - pad), end_id + pad, start_dt, end_dt),
+                    ).fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Public endpoint DB error (history nataru people): %s", _raw_err(exc))
+        raise HTTPException(
+            status_code=503,
+            detail=_public_db_detail(exc, "Gagal mengambil data Counting People History Nataru dari database"),
+        ) from exc
+
+    cell: dict[tuple[datetime.date, str, str], int] = {}
+    channels_by_site: dict[str, set[str]] = {site["key"]: set() for site in COUNTING_REPORT_SITES}
+
+    for dt_val, ch, g_code, total in agg_rows:
+        if dt_val is None or not ch:
+            continue
+        site_key = _assign_counting_site(ch)
+        if not site_key:
+            continue
+        g_norm = str(g_code).strip()
+        if g_norm not in ("1", "2"):
+            continue
+        t_int = int(total or 0)
+        channels_by_site[site_key].add(ch)
+        if t_int == 0:
+            continue
+        key = (dt_val, site_key, g_norm)
+        cell[key] = cell.get(key, 0) + t_int
+
+    jumlah: dict[str, dict[str, int]] = {
+        site["key"]: {"pria": 0, "wanita": 0} for site in COUNTING_REPORT_SITES
+    }
+    rows: list[dict[str, Any]] = []
+    grand_pria = 0
+    grand_wanita = 0
+
+    cur = start_dt
+    day_idx = 1
+    while cur <= end_dt:
+        values: dict[str, dict[str, int]] = {}
+        row_pria = 0
+        row_wanita = 0
+        for site in COUNTING_REPORT_SITES:
+            p = cell.get((cur, site["key"], "1"), 0)
+            w = cell.get((cur, site["key"], "2"), 0)
+            values[site["key"]] = {"pria": p, "wanita": w}
+            jumlah[site["key"]]["pria"] += p
+            jumlah[site["key"]]["wanita"] += w
+            row_pria += p
+            row_wanita += w
+        grand_pria += row_pria
+        grand_wanita += row_wanita
+        rows.append(
+            {
+                "day_index": day_idx,
+                "date": cur.isoformat(),
+                "values": values,
+                "jumlah_pria": row_pria,
+                "jumlah_wanita": row_wanita,
+                "jumlah_total": row_pria + row_wanita,
+            }
+        )
+        cur += datetime.timedelta(days=1)
+        day_idx += 1
+
+    total_keseluruhan: dict[str, int] = {
+        site["key"]: jumlah[site["key"]]["pria"] + jumlah[site["key"]]["wanita"]
+        for site in COUNTING_REPORT_SITES
+    }
+    locations = [
+        {
+            "key": site["key"],
+            "label": site["label"],
+            "color": site["color"],
+            "sub_color": site["sub_color"],
+            "match": site["match"],
+            "cctv_count": len(channels_by_site[site["key"]]),
+            "channels": sorted(channels_by_site[site["key"]]),
+        }
+        for site in COUNTING_REPORT_SITES
+    ]
+
+    return {
+        "server_id": server["id"],
+        "server_name": server["name"],
+        "db_name": PEOPLE_DB_NAME,
+        "table_name": PEOPLE_TABLE_NAME,
+        "periode": period_key,
+        "periode_label": period_cfg["label"],
+        "start_date": start_dt.isoformat(),
+        "end_date": end_dt.isoformat(),
+        "locations": locations,
+        "rows": rows,
+        "jumlah": jumlah,
+        "total_keseluruhan": total_keseluruhan,
+        "grand_pria": grand_pria,
+        "grand_wanita": grand_wanita,
+        "grand_total": grand_pria + grand_wanita,
+        "latency_ms": round((time.perf_counter() - started) * 1000),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -998,7 +1215,7 @@ COUNTING_REPORT_SITES: list[dict[str, str]] = [
         "label": "ST. YOGYAKARTA",
         "color": "#0f766e",
         "sub_color": "#2dd4bf",
-        "match": "Stasiun Tugu / Stasiun Yogyakarta (bukan Lempuyangan)",
+        "match": "CTV144 SMRTCTY FR STASIUN TUGU (1 CCTV)",
     },
     {
         "key": "st_lempuyangan",
@@ -1012,7 +1229,7 @@ COUNTING_REPORT_SITES: list[dict[str, str]] = [
         "label": "BANDARA YIA PINTU KEBERANGKATAN",
         "color": "#0284c7",
         "sub_color": "#38bdf8",
-        "match": "Nama CCTV mengandung YIA dan KEBERANGKATAN / BERANGKAT / DEPARTURE",
+        "match": "CTV131 BANDARA YIA PINTU KEBERANGKATAN (1 CCTV)",
     },
     {
         "key": "yia_kedatangan",
@@ -1209,9 +1426,14 @@ def _fetch_people_hourly_rows(
 
 def _assign_counting_site(channel_name: str) -> Optional[str]:
     """Petakan nama CCTV ke salah satu kolom laporan Operasi Lilin."""
-    name = (channel_name or "").upper()
+    name = re.sub(r"\s+", " ", (channel_name or "").strip()).upper()
     if not name:
         return None
+    code = name.split(" ", 1)[0]
+    if code == "CTV144" or name == "CTV144 SMRTCTY FR STASIUN TUGU":
+        return "st_yogyakarta"
+    if code == "CTV131" or name == "CTV131 BANDARA YIA PINTU KEBERANGKATAN":
+        return "yia_keberangkatan"
     if "LEMPUYANGAN" in name:
         return "st_lempuyangan"
     if "GIWANGAN" in name:
@@ -1221,14 +1443,7 @@ def _assign_counting_site(channel_name: str) -> Optional[str]:
     if "YIA" in name:
         if any(token in name for token in ("KEDATANGAN", "ARRIVAL", " DATANG", "PINTU DATANG")):
             return "yia_kedatangan"
-        if any(token in name for token in ("KEBERANGKATAN", "DEPARTURE", "BERANGKAT")):
-            return "yia_keberangkatan"
         return None
-    is_station = "STASIUN" in name or bool(re.search(r"\bST[\.\s]", name))
-    if is_station and any(token in name for token in ("TUGU", "YOGYAKARTA", "YOGYA")):
-        return "st_yogyakarta"
-    if "TUGU" in name and "STASIUN" not in name and any(token in name for token in ("YOGYA", "ST.")):
-        return "st_yogyakarta"
     return None
 
 

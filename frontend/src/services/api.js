@@ -65,6 +65,12 @@ export const getHistoryNataruJogja = ({ periode, jenisKendaraan } = {}) => {
   const qs = params.toString();
   return request(`/integrations/history-nataru-jogja${qs ? `?${qs}` : ""}`);
 };
+export const getHistoryNataruJogjaPeople = ({ periode } = {}) => {
+  const params = new URLSearchParams();
+  if (periode) params.set("periode", periode);
+  const qs = params.toString();
+  return request(`/integrations/history-nataru-jogja/people${qs ? `?${qs}` : ""}`);
+};
 
 // ---- People Mobility (summary_human_body) ----
 export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
