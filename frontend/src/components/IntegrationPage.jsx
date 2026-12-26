@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import HistoryNataruBandungPanel from "./HistoryNataruBandungPanel.jsx";
 import HistoryNataruJogjaPanel from "./HistoryNataruJogjaPanel.jsx";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
@@ -284,6 +285,16 @@ export default function IntegrationPage({ userRole = "operator" }) {
               >
                 History Nataru Jogja
               </button>
+              <button
+                type="button"
+                data-on={tab === "history_nataru_bandung"}
+                onClick={() => {
+                  setTab("history_nataru_bandung");
+                  setMenuOpen(false);
+                }}
+              >
+                History Nataru Bandung
+              </button>
             </div>
 
             <div ref={menuRef} className="relative">
@@ -365,6 +376,8 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "Dokumentasi & live test API /get-cctv, /daily/traffic, /daily/people"
               : tab === "history_nataru"
               ? "History Nataru Jogja (Operasi Lilin 2024, 2025, 2026)"
+              : tab === "history_nataru_bandung"
+              ? "History Nataru Bandung (Operasi Lilin 2025, 2026 — SC Bandung)"
               : tab === "laphar"
               ? "Laporan Traffic per-jam"
               : "Laporan Traffic Realtime"}
@@ -375,6 +388,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {tab === "laphar" && <LapharTrafficPanel />}
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
         {tab === "history_nataru" && <HistoryNataruJogjaPanel />}
+        {tab === "history_nataru_bandung" && <HistoryNataruBandungPanel />}
         {tab === "people" && <PeopleMobilityPanel />}
         {tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}

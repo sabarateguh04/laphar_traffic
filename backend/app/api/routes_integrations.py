@@ -3241,6 +3241,18 @@ _BANDUNG_PEOPLE_CAMS: list[tuple[str, str]] = [
     ("Asia Afrika BRI", "CTV031-KOM-ASIA-AFRIKA-BRI"),
 ]
 
+_BANDUNG_TRAFFIC_PAIRS: list[dict[str, str]] = [
+    {"key": "sp3_ledeng", "label": "SP3 LEDENG", "in_nama": "CTV001-SMCT-SP3-LEDENG", "out_nama": "CTV023-SP3-LEDENG-OUT"},
+    {"key": "sp3_cibeureum", "label": "SP3 CIBEUREUM", "in_nama": "CTV002-SMCT-SP3-CIBEUREUM", "out_nama": "CTV024-SP3-CIBEUREUM-OUT"},
+    {"key": "sp3_cibiru", "label": "SP3 CIBIRU", "in_nama": "CTV006-SMCT-SP3-CIBIRU", "out_nama": "CTV028-SP3-CIBIRU-OUT"},
+    {"key": "buah_batu", "label": "BUAH BATU", "in_nama": "CTV005-SMCT-EXIT-TOL-BUAH-BATU", "out_nama": "CTV123-KOM-TERUSAN-BUAH-BATU-JEMBATAN-TOL"},
+    {"key": "moh_toha", "label": "MOH TOHA RS SARTIKA ASIH", "in_nama": "CTV138-KOM-MOH TOHA-RS SARTIKA ASIH", "out_nama": "CTV139-KOM-MOH TOHA-RS SARTIKA ASIH"},
+    {"key": "sp_kopo", "label": "SP KOPO / MIKO MALL", "in_nama": "CTV004-SMCT-SP-KOPO", "out_nama": "CTV203-KOM-KOPO MIKO MALL"},
+    {"key": "sp_pasirkoja", "label": "PASIRKOJA / CIBADUYUT", "in_nama": "CTV003-SMCT-SP-PASIRKOJA", "out_nama": "CTV133-KOM-CIBADUYUT-DEKAT TPS"},
+]
+
+_BANDUNG_JENIS_OPTIONS: list[str] = ["SEPEDA MOTOR", "MOBIL PENUMPANG", "BUS", "MOBIL BARANG"]
+
 _BANDUNG_NATARU_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
@@ -3283,12 +3295,13 @@ def get_history_nataru_bandung(
             "jumlah_masuk": 0,
             "jumlah_keluar": 0,
             "values": {},
-            "by_jenis": {"SEPEDA MOTOR": 0, "MOBIL PENUMPANG": 0, "BUS": 0, "MOBIL BARANG": 0},
+            "by_jenis": {j: 0 for j in _BANDUNG_JENIS_OPTIONS},
+            "by_cam_jenis": {},
         }
         for d in days_list
     }
     pp_by_day: dict[str, dict[str, Any]] = {
-        d.isoformat(): {"date": d.isoformat(), "jumlah_pria": 0, "jumlah_wanita": 0}
+        d.isoformat(): {"date": d.isoformat(), "jumlah_pria": 0, "jumlah_wanita": 0, "by_cam": {}}
         for d in days_list
     }
     pp_hourly_sum = [0] * 24
@@ -3304,7 +3317,6 @@ def get_history_nataru_bandung(
                 s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
                 eff_end = min(end_d, today_d)
                 _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                # If eff_end has no rows yet, walk back to find last available day in range
                 probe_d = eff_end
                 while e_id is None and probe_d > start_d:
                     probe_d -= datetime.timedelta(days=1)
@@ -3344,8 +3356,10 @@ def get_history_nataru_bandung(
                         ju = str(jn or "").upper()
                         if ju in slot["by_jenis"]:
                             slot["by_jenis"][ju] += cnt
+                            cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                            cam_j[ju] = cam_j.get(ju, 0) + cnt
 
-                # 2. People Counting aggregated by (ctddate, hour, gender) from summary_human_body
+                # 2. People Counting aggregated by (ctddate, channel_name, hour, gender) from summary_human_body
                 ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
                 _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
                 probe_p = eff_end
@@ -3359,6 +3373,7 @@ def get_history_nataru_bandung(
                         """
                         SELECT
                             ctddate,
+                            channel_name,
                             COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0) AS hr,
                             LOWER(COALESCE(gender::text, '')) AS g,
                             SUM(COALESCE(jml, 0)) AS tot
@@ -3366,20 +3381,23 @@ def get_history_nataru_bandung(
                         WHERE rowid BETWEEN %s AND %s
                           AND ctddate BETWEEN %s AND %s
                           AND channel_name = ANY(%s)
-                        GROUP BY ctddate, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
+                        GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
                         """,
                         (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
                     ).fetchall()
-                    for dt_v, hr_v, g_v, tot_v in p_rows:
+                    for dt_v, ch, hr_v, g_v, tot_v in p_rows:
                         iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                         slot = pp_by_day.get(iso)
                         if not slot:
                             continue
                         cnt = int(tot_v or 0)
+                        cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
                         if g_v in ("1", "male", "pria", "m", "laki-laki"):
                             slot["jumlah_pria"] += cnt
+                            cam_slot["pria"] += cnt
                         else:
                             slot["jumlah_wanita"] += cnt
+                            cam_slot["wanita"] += cnt
                         h_int = int(hr_v or 0)
                         if 0 <= h_int < 24 and iso < today_d.isoformat():
                             pp_hourly_sum[h_int] += cnt
@@ -3404,3 +3422,230 @@ def get_history_nataru_bandung(
     }
     _BANDUNG_NATARU_CACHE[pk] = (now_ts, result)
     return result
+
+
+@router.get("/history-nataru-bandung/table")
+def get_history_nataru_bandung_table(
+    periode: str = Query(default="2025-2026", description="Periode: 2025-2026 atau 2026-2027"),
+    jenis_kendaraan: Optional[str] = Query(default=None, description="Opsional filter jenis kendaraan"),
+):
+    """Format tabel harian Traffic History Nataru SC Bandung (7 koridor Masuk/Keluar) identik dengan tab History Nataru Jogja."""
+    base = get_history_nataru_bandung(periode=periode)
+    jn_f = (jenis_kendaraan or "").strip().upper() or None
+
+    period_opts = [
+        {
+            "key": k,
+            "label": v["label"],
+            "start_date": v["start_date"].isoformat(),
+            "end_date": v["end_date"].isoformat(),
+        }
+        for k, v in _BANDUNG_NATARU_PERIODS.items()
+    ]
+
+    tot_by_loc = {p["key"]: {"masuk": 0, "keluar": 0} for p in _BANDUNG_TRAFFIC_PAIRS}
+    tot_in = 0
+    tot_out = 0
+    rows_out: list[dict[str, Any]] = []
+
+    for r in base["rows"]:
+        vals_out: dict[str, dict[str, int]] = {}
+        r_in = 0
+        r_out = 0
+        for pair in _BANDUNG_TRAFFIC_PAIRS:
+            in_cam = pair["in_nama"]
+            out_cam = pair["out_nama"]
+            if jn_f:
+                v_in = int(((r.get("by_cam_jenis") or {}).get(in_cam) or {}).get(jn_f) or 0)
+                v_out = int(((r.get("by_cam_jenis") or {}).get(out_cam) or {}).get(jn_f) or 0)
+            else:
+                v_in = int((r.get("values") or {}).get(in_cam) or 0)
+                v_out = int((r.get("values") or {}).get(out_cam) or 0)
+            vals_out[pair["key"]] = {"masuk": v_in, "keluar": v_out}
+            r_in += v_in
+            r_out += v_out
+            tot_by_loc[pair["key"]]["masuk"] += v_in
+            tot_by_loc[pair["key"]]["keluar"] += v_out
+        tot_in += r_in
+        tot_out += r_out
+        rows_out.append({
+            "date": r["date"],
+            "values": vals_out,
+            "jumlah_masuk": r_in,
+            "jumlah_keluar": r_out,
+        })
+
+    return {
+        "wilayah": "sc-bandung",
+        "periode": base["periode"],
+        "periode_label": base["periode_label"],
+        "start_date": base["start_date"],
+        "end_date": base["end_date"],
+        "period_options": period_opts,
+        "jenis_kendaraan": jn_f,
+        "jenis_options": list(_BANDUNG_JENIS_OPTIONS),
+        "locations": [
+            {
+                "key": p["key"],
+                "label": p["label"],
+                "in_code": p["in_nama"].split("-")[0],
+                "in_nama": p["in_nama"],
+                "out_code": p["out_nama"].split("-")[0],
+                "out_nama": p["out_nama"],
+            }
+            for p in _BANDUNG_TRAFFIC_PAIRS
+        ],
+        "rows": rows_out,
+        "totals": {
+            "by_location": tot_by_loc,
+            "jumlah_masuk": tot_in,
+            "jumlah_keluar": tot_out,
+        },
+        "latency_ms": base["latency_ms"],
+    }
+
+
+@router.get("/history-nataru-bandung/people")
+def get_history_nataru_bandung_people(
+    periode: str = Query(default="2025-2026", description="Periode: 2025-2026 atau 2026-2027"),
+):
+    """Format tabel harian Counting People History Nataru SC Bandung (2 CCTV Asia Afrika) identik dengan tab History Nataru Jogja."""
+    base = get_history_nataru_bandung(periode=periode)
+    locs_meta = [
+        {"key": f"pp_{i}", "label": lbl.upper(), "cam": cam, "cctv_count": 1, "channels": [cam], "match": cam}
+        for i, (lbl, cam) in enumerate(_BANDUNG_PEOPLE_CAMS)
+    ]
+
+    jumlah_by_loc = {lm["key"]: {"pria": 0, "wanita": 0} for lm in locs_meta}
+    tot_pria = 0
+    tot_wanita = 0
+    rows_out: list[dict[str, Any]] = []
+
+    for pr in base["people_rows"]:
+        vals_out: dict[str, dict[str, int]] = {}
+        r_p = 0
+        r_w = 0
+        by_cam = pr.get("by_cam") or {}
+        for lm in locs_meta:
+            c = by_cam.get(lm["cam"]) or {}
+            vp = int(c.get("pria") or 0)
+            vw = int(c.get("wanita") or 0)
+            vals_out[lm["key"]] = {"pria": vp, "wanita": vw}
+            r_p += vp
+            r_w += vw
+            jumlah_by_loc[lm["key"]]["pria"] += vp
+            jumlah_by_loc[lm["key"]]["wanita"] += vw
+        tot_pria += r_p
+        tot_wanita += r_w
+        rows_out.append({
+            "date": pr["date"],
+            "values": vals_out,
+            "jumlah_pria": r_p,
+            "jumlah_wanita": r_w,
+            "jumlah_total": r_p + r_w,
+        })
+
+    return {
+        "wilayah": "sc-bandung",
+        "periode": base["periode"],
+        "periode_label": base["periode_label"],
+        "start_date": base["start_date"],
+        "end_date": base["end_date"],
+        "locations": locs_meta,
+        "rows": rows_out,
+        "jumlah": jumlah_by_loc,
+        "total_keseluruhan": {k: v["pria"] + v["wanita"] for k, v in jumlah_by_loc.items()},
+        "total_pria": tot_pria,
+        "total_wanita": tot_wanita,
+        "grand_total": tot_pria + tot_wanita,
+        "latency_ms": base["latency_ms"],
+    }
+
+
+@router.get("/history-nataru-bandung/api")
+def get_history_nataru_bandung_api(
+    periode: str = Query(default="all", description="Periode: all, 2025-2026, atau 2026-2027"),
+):
+    """API JSON gabungan Traffic + People Counting History Nataru SC Bandung."""
+    p = (periode or "all").strip().lower()
+    if p == "all":
+        keys = ["2025-2026", "2026-2027"]
+    elif p in ("2025", "2025-2026"):
+        keys = ["2025-2026"]
+    elif p in ("2026", "2026-2027"):
+        keys = ["2026-2027"]
+    else:
+        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {periode}")
+    return {
+        "wilayah": "sc-bandung",
+        "periode": p,
+        "data": {k: get_history_nataru_bandung(periode=k) for k in keys},
+    }
+
+
+@router.post("/history-nataru-bandung/infografis")
+async def generate_history_nataru_bandung_infografis():
+    """Proxy dinamis ke Alesha AI (`POST /api/reports/auto-schedule/bandung-nataru/generate`) untuk SC Bandung."""
+    import base64
+    import json as _json
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    alesha_base = settings.ALESHA_API_URL
+    gen_url = f"{alesha_base}/api/reports/auto-schedule/bandung-nataru/generate"
+
+    def _call_alesha() -> dict[str, Any]:
+        ctx = ssl._create_unverified_context()
+        ua = "LapharTraffic/1.0"
+        req = urllib.request.Request(
+            gen_url,
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": ua},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=180, context=ctx) as resp:
+            body = _json.loads(resp.read().decode("utf-8"))
+
+        payload = body.get("data") or body
+        artifact = payload.get("artifact") or {}
+        image_data_url = str(artifact.get("image_data_url") or "").strip()
+        if not image_data_url:
+            dl_url = str(artifact.get("download_url") or "").strip()
+            if not dl_url:
+                raise RuntimeError("Alesha API tidak mengembalikan image_data_url infografis Bandung.")
+            full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
+            img_req = urllib.request.Request(full_img_url, headers={"User-Agent": ua}, method="GET")
+            with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
+                b64 = base64.b64encode(img_resp.read()).decode("ascii")
+            image_data_url = f"data:image/png;base64,{b64}"
+
+        return {
+            "success": True,
+            "filename": artifact.get("filename") or "infografis_prediksi_proyeksi_nataru_bandung_2026.png",
+            "dimensions": artifact.get("dimensions") or "1920x1080",
+            "compare_days": payload.get("compare_days") or artifact.get("compare_days"),
+            "date_label": artifact.get("date_label") or "",
+            "summary": payload.get("summary") or {},
+            "prediction": payload.get("prediction") or {},
+            "image_data_url": image_data_url,
+        }
+
+    try:
+        return await asyncio.to_thread(_call_alesha)
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal generate infografis Bandung dari Alesha ({exc.code}): {err_body or exc.reason}",
+        ) from exc
+    except Exception as exc:
+        logger.warning("Generate Infografis History Nataru Bandung gagal: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal menghubungi layanan infografis Alesha ({alesha_base}): {exc}",
+        ) from exc

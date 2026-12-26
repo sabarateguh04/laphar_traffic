@@ -81,6 +81,29 @@ export const generateHistoryNataruJogjaInfografis = () =>
     method: "POST",
   });
 
+export const getHistoryNataruBandung = ({ periode, jenisKendaraan } = {}) => {
+  const params = new URLSearchParams();
+  if (periode) params.set("periode", periode);
+  if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
+  const qs = params.toString();
+  return request(`/integrations/history-nataru-bandung/table${qs ? `?${qs}` : ""}`);
+};
+export const getHistoryNataruBandungPeople = ({ periode } = {}) => {
+  const params = new URLSearchParams();
+  if (periode) params.set("periode", periode);
+  const qs = params.toString();
+  return request(`/integrations/history-nataru-bandung/people${qs ? `?${qs}` : ""}`);
+};
+export const getHistoryNataruBandungApi = ({ periode = "all" } = {}) => {
+  const params = new URLSearchParams();
+  if (periode) params.set("periode", periode);
+  return request(`/integrations/history-nataru-bandung/api?${params.toString()}`);
+};
+export const generateHistoryNataruBandungInfografis = () =>
+  request("/integrations/history-nataru-bandung/infografis", {
+    method: "POST",
+  });
+
 // ---- People Mobility (summary_human_body) ----
 export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
   const params = new URLSearchParams();
