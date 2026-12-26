@@ -163,7 +163,7 @@ function buildMatrix(data, rows) {
 
 /** Sub-menu "History Nataru Jogja" — rekap harian 20 Des s/d 10 Jan per tahun, tampilan sama dengan Laphar Traffic. */
 export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
-  const [periode, setPeriode] = useState("2025-2026");
+  const [periode, setPeriode] = useState("2026-2027");
   const [jenisKendaraan, setJenisKendaraan] = useState("");
   const [hideEmptyDays, setHideEmptyDays] = useState(false);
   const [showCctvList, setShowCctvList] = useState(false);
@@ -250,13 +250,14 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
   const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:4011";
   const apiUrl = `${originUrl}/history-nataru-jogja?periode=${encodeURIComponent(apiPeriode)}`;
 
-  async function load(targetPeriode = periode, targetJenis = jenisKendaraan) {
+  async function load(targetPeriode = periode, targetJenis = jenisKendaraan, force = false) {
     setLoading(true);
     setError("");
     try {
       const res = await getHistoryNataruJogja({
         periode: targetPeriode,
         jenisKendaraan: targetJenis || undefined,
+        force,
       });
       setData(res);
     } catch (err) {
@@ -266,11 +267,11 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
     }
   }
 
-  async function loadPeople(targetPeriode = periode) {
+  async function loadPeople(targetPeriode = periode, force = false) {
     setPeopleLoading(true);
     setPeopleError("");
     try {
-      const res = await getHistoryNataruJogjaPeople({ periode: targetPeriode });
+      const res = await getHistoryNataruJogjaPeople({ periode: targetPeriode, force });
       setPeopleData(res);
     } catch (err) {
       setPeopleError(err.message || "Gagal memuat data Counting People History Nataru Jogja");
@@ -920,8 +921,8 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
           <button
             type="button"
             onClick={() => {
-              load(periode, jenisKendaraan);
-              loadPeople(periode);
+              load(periode, jenisKendaraan, true);
+              loadPeople(periode, true);
             }}
             disabled={loading || peopleLoading}
             className="h-8 px-3 rounded bg-[#2f6fed] text-xs font-semibold text-white hover:bg-[#3d7eff] disabled:opacity-50"
