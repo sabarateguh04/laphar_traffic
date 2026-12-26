@@ -1124,7 +1124,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                 <tr>
                   <th
                     rowSpan={2}
-                    className="bg-[#203864] text-white font-bold px-2.5 py-2 border border-[#8FA4C4] whitespace-nowrap"
+                    className="sticky left-0 z-20 bg-[#203864] text-white font-bold px-2.5 py-2 border border-[#8FA4C4] whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.22)] min-w-[104px] sm:min-w-[126px]"
                   >
                     Tanggal
                   </th>
@@ -1174,7 +1174,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                 ) : (
                   visibleRows.map((row) => (
                     <tr key={row.date} className="bg-white">
-                      <td className="px-2 py-0.5 border border-[#B7C3D6] font-semibold text-[#203864] whitespace-nowrap bg-[#EEF1F6]">
+                      <td className="sticky left-0 z-10 px-2 py-0.5 border border-[#B7C3D6] font-semibold text-[#203864] whitespace-nowrap bg-[#EEF1F6] shadow-[2px_0_4px_-1px_rgba(32,56,100,0.14)]">
                         {formatDateShort(row.date)}
                       </td>
                       {data.locations.map((loc) => {
@@ -1199,7 +1199,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
               </tbody>
               <tfoot>
                 <tr className="font-bold text-white">
-                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap">KESELURUHAN</td>
+                  <td className="sticky left-0 z-20 px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.22)]">KESELURUHAN</td>
                   {data.locations.map((loc) => {
                     const tot = data.totals.by_location[loc.key] || { masuk: 0, keluar: 0 };
                     return <LocCells key={loc.key} masuk={tot.masuk} keluar={tot.keluar} isTotal />;
@@ -1334,7 +1334,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                 <tr>
                   <th
                     rowSpan={2}
-                    className="bg-[#203864] text-white font-bold px-2.5 py-2 border border-[#8FA4C4] whitespace-nowrap"
+                    className="sticky left-0 z-20 bg-[#203864] text-white font-bold px-2.5 py-2 border border-[#8FA4C4] whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.22)] min-w-[104px] sm:min-w-[126px]"
                   >
                     Tanggal
                   </th>
@@ -1391,7 +1391,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                 ) : (
                   visiblePeopleRows.map((row) => (
                     <tr key={row.date} className="bg-white">
-                      <td className="px-2 py-0.5 border border-[#B7C3D6] font-semibold text-[#203864] whitespace-nowrap bg-[#EEF1F6]">
+                      <td className="sticky left-0 z-10 px-2 py-0.5 border border-[#B7C3D6] font-semibold text-[#203864] whitespace-nowrap bg-[#EEF1F6] shadow-[2px_0_4px_-1px_rgba(32,56,100,0.14)]">
                         {formatDateShort(row.date)}
                       </td>
                       {peopleData.locations.map((loc) => {
@@ -1419,7 +1419,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
               </tbody>
               <tfoot>
                 <tr className="font-bold text-white">
-                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap">JUMLAH</td>
+                  <td className="sticky left-0 z-20 px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.22)]">JUMLAH</td>
                   {peopleData.locations.map((loc) => {
                     const j = peopleData.jumlah?.[loc.key] || { pria: 0, wanita: 0 };
                     return <LocCells key={loc.key} masuk={j.pria} keluar={j.wanita} isTotal />;
@@ -1435,7 +1435,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                   </td>
                 </tr>
                 <tr className="font-bold text-white">
-                  <td className="px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap">
+                  <td className="sticky left-0 z-20 px-2 py-1.5 border border-[#8FA4C4] bg-[#203864] whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.22)]">
                     TOTAL KESELURUHAN
                   </td>
                   {peopleData.locations.map((loc) => (
