@@ -104,6 +104,33 @@ export const generateHistoryNataruBandungInfografis = () =>
     method: "POST",
   });
 
+export const getHistoryNataruRegion = ({ wilayah, periode, jenisKendaraan } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (periode) params.set("periode", periode);
+  if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
+  return request(`/integrations/history-nataru-region/table?${params.toString()}`);
+};
+export const getHistoryNataruRegionPeople = ({ wilayah, periode } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (periode) params.set("periode", periode);
+  return request(`/integrations/history-nataru-region/people?${params.toString()}`);
+};
+export const getHistoryNataruRegionApi = ({ wilayah, periode = "all" } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  if (periode) params.set("periode", periode);
+  return request(`/integrations/history-nataru-region/api?${params.toString()}`);
+};
+export const generateHistoryNataruRegionInfografis = ({ wilayah } = {}) => {
+  const params = new URLSearchParams();
+  if (wilayah) params.set("wilayah", wilayah);
+  return request(`/integrations/history-nataru-region/infografis?${params.toString()}`, {
+    method: "POST",
+  });
+};
+
 // ---- People Mobility (summary_human_body) ----
 export const getPeopleMobility = ({ date, gender, category, cctv } = {}) => {
   const params = new URLSearchParams();

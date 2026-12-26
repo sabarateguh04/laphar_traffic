@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import HistoryNataruBandungPanel from "./HistoryNataruBandungPanel.jsx";
 import HistoryNataruJogjaPanel from "./HistoryNataruJogjaPanel.jsx";
+import HistoryNataruRegionPanel from "./HistoryNataruRegionPanel.jsx";
 import LapharTrafficApiPanel from "./LapharTrafficApiPanel.jsx";
 import LapharTrafficPanel from "./LapharTrafficPanel.jsx";
 import LapharTrafficRealtimePanel from "./LapharTrafficRealtimePanel.jsx";
@@ -295,6 +296,36 @@ export default function IntegrationPage({ userRole = "operator" }) {
               >
                 History Nataru Bandung
               </button>
+              <button
+                type="button"
+                data-on={tab === "history_nataru_bali"}
+                onClick={() => {
+                  setTab("history_nataru_bali");
+                  setMenuOpen(false);
+                }}
+              >
+                History Nataru Bali
+              </button>
+              <button
+                type="button"
+                data-on={tab === "history_nataru_medan"}
+                onClick={() => {
+                  setTab("history_nataru_medan");
+                  setMenuOpen(false);
+                }}
+              >
+                History Nataru Medan
+              </button>
+              <button
+                type="button"
+                data-on={tab === "history_nataru_solo"}
+                onClick={() => {
+                  setTab("history_nataru_solo");
+                  setMenuOpen(false);
+                }}
+              >
+                History Nataru Solo
+              </button>
             </div>
 
             <div ref={menuRef} className="relative">
@@ -378,6 +409,12 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "History Nataru Jogja (Operasi Lilin 2024, 2025, 2026)"
               : tab === "history_nataru_bandung"
               ? "History Nataru Bandung (Operasi Lilin 2025, 2026 — SC Bandung)"
+              : tab === "history_nataru_bali"
+              ? "History Nataru Bali (Operasi Lilin 2023, 2024, 2025, 2026 — Smart Province Bali)"
+              : tab === "history_nataru_medan"
+              ? "History Nataru Medan (Operasi Lilin 2023, 2024, 2025, 2026 — SC Medan)"
+              : tab === "history_nataru_solo"
+              ? "History Nataru Solo (Operasi Lilin 2023, 2024, 2025, 2026 — SC Solo)"
               : tab === "laphar"
               ? "Laporan Traffic per-jam"
               : "Laporan Traffic Realtime"}
@@ -389,6 +426,9 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {tab === "laphar_api" && <LapharTrafficApiPanel />}
         {tab === "history_nataru" && <HistoryNataruJogjaPanel />}
         {tab === "history_nataru_bandung" && <HistoryNataruBandungPanel />}
+        {tab === "history_nataru_bali" && <HistoryNataruRegionPanel key="sc-bali" wilayah="sc-bali" />}
+        {tab === "history_nataru_medan" && <HistoryNataruRegionPanel key="sc-medan" wilayah="sc-medan" />}
+        {tab === "history_nataru_solo" && <HistoryNataruRegionPanel key="sc-solo" wilayah="sc-solo" />}
         {tab === "people" && <PeopleMobilityPanel />}
         {tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}

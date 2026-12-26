@@ -3720,6 +3720,12 @@ _REGION_NATARU_SPECS: dict[str, dict[str, Any]] = {
 
 
 _REGION_NATARU_PERIODS: dict[str, dict[str, Any]] = {
+    "2023-2024": {
+        "key": "2023-2024",
+        "label": "OPERASI LILIN 2023",
+        "start_date": datetime.date(2023, 12, 22),
+        "end_date": datetime.date(2024, 1, 4),
+    },
     "2024-2025": {
         "key": "2024-2025",
         "label": "OPERASI LILIN 2024",
@@ -3730,12 +3736,47 @@ _REGION_NATARU_PERIODS: dict[str, dict[str, Any]] = {
 }
 
 
+_REGION_TRAFFIC_PAIRS: dict[str, list[dict[str, Any]]] = {
+    "sc-solo": [
+        {"key": "jurug", "label": "JURUG", "in_nama": "CTV328-SMCT-ANPR-JURUG", "out_nama": "CTV007-KORLAN-BATAS-JURUG"},
+        {"key": "tugu_lilin", "label": "TUGU LILIN", "in_nama": "CTV009-KORLAN-SIMPANG-TUGU-LILIN", "out_nama": ""},
+        {"key": "banyuanyar", "label": "BANYUANYAR", "in_nama": "CTV004-KORLAN-SIMPANG-BANYUANYAR", "out_nama": ""},
+        {"key": "makuto", "label": "MAKUTO", "in_nama": "CTV015-KORLAN-TUGU-MAKUTO", "out_nama": ""},
+        {"key": "mojosongo", "label": "RINGROAD MOJOSONGO", "in_nama": "CTV008-KORLAN-SIMPANG-RING-ROAD-MOJOSONGO", "out_nama": ""},
+        {"key": "tamansari", "label": "TAMANSARI", "in_nama": "", "out_nama": "CTV038-KORLAN-DEPAN-RM-TAMANSARI"},
+        {"key": "tanjung_anom", "label": "TANJUNG ANOM", "in_nama": "", "out_nama": "CTV057-KORLAN-BATAS-KOTA-TANJUNG-ANOM"},
+        {"key": "kleco", "label": "KLECO", "in_nama": "", "out_nama": "CTV011-KORLAN-BATAS-KOTA-KLECO"},
+        {"key": "barat_lottemart", "label": "BARAT LOTTEMART", "in_nama": "", "out_nama": "CTV058-KORLAN-SIMPANG-EMPAT-BARAT-LOTTE-MART"},
+    ],
+    "sc-medan": [
+        {"key": "simpang_pos", "label": "SIMPANG POS", "in_nama": "CTV077 DSHB VID SIMPANG POS II-I", "out_nama": "CTV076 DSHB VID SIMPANG POS I-I"},
+        {"key": "glugur", "label": "GLUGUR", "in_nama": "CTV207 DHSB VID GLUGUR 3", "out_nama": "CTV185 DSHB VID GLUGUR"},
+        {"key": "pinang_baris", "label": "PINANG BARIS", "in_nama": "CTV135 DSHB VID SIMP P BARIS 2", "out_nama": "CTV201 DHSB VID SIMP P BARIS 1"},
+        {"key": "mandala", "label": "MANDALA", "in_nama": "CTV014 DSHB VID SIMP MANDALA 3", "out_nama": ""},
+        {"key": "raja_ah_nasution", "label": "RAJA AH. NASUTION", "in_nama": "", "out_nama": "CTV192 DSHB VID SIMP RAJA AH NASUTION"},
+    ],
+    "sc-bali": [
+        {"key": "gilimanuk", "label": "GILIMANUK PELABUHAN", "in_nama": "CTV18 KORLAN GILIMANUK PELABUHAN", "out_nama": ""},
+        {"key": "yeh_leh", "label": "REST AREA YEH LEH", "in_nama": "CTV130 ATMS JBR REST AREA YEH LEH", "out_nama": ""},
+        {"key": "selabih", "label": "REST AREA SELABIH", "in_nama": "", "out_nama": "CTV131 ATMS TBN REST AREA SELABIH"},
+        {"key": "mengwi", "label": "BADUNG MENGWI", "in_nama": "CTV13 SMARTCITY BADUNG MENGWI", "out_nama": ""},
+        {"key": "hyno", "label": "BADUNG HYNO", "in_nama": "CTV14 SMARTCITY BADUNG HYNO", "out_nama": ""},
+        {"key": "tl_umanyar", "label": "TL UMANYAR", "in_nama": "CTV09 SMARTCITY DENPASAR TL UMANYAR", "out_nama": ""},
+        {"key": "dakdakan", "label": "POSPOL DAKDAKAN", "in_nama": "", "out_nama": "CTV136 ATMS TBN POSPOL DAKDAKAN"},
+        {"key": "wr_supratman", "label": "WR SUPRATMAN", "in_nama": "CTV10 SMARTCITY DENPASAR WR SUPRATMAN", "out_nama": ""},
+        {"key": "ketewel", "label": "SIMPANG KETEWEL", "in_nama": "CTV21 KORLAN SIMPANG KETEWEL GIANYAR", "out_nama": "CTV12 SMARTCITY GIANYAR SIMPANG KETEWEL"},
+        {"key": "bandara", "label": "BANDARA NGURAH RAI", "in_nama": "CTV31 KORLAN BANDARA NGURAH RAI", "out_nama": "CTV204 KORLAN BANDARA NGURAH RAI"},
+        {"key": "lippo_kuta", "label": "LIPPO MALL KUTA", "in_nama": "", "out_nama": "CTV23 KORLAN LIPPO MALL KUTA"},
+    ],
+}
+
+
 @router.get("/history-nataru-region")
 def get_history_nataru_region(
     wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, sc-bali, atau sc-bandung"),
-    periode: str = Query(default="2025-2026", description="Periode: 2024-2025, 2025-2026, atau 2026-2027"),
+    periode: str = Query(default="2025-2026", description="Periode: 2023-2024, 2024-2025, 2025-2026, atau 2026-2027"),
 ):
-    """Agregasi harian Traffic & People Counting 2024-2025/2025-2026/2026-2027 dengan persistent backdate cache untuk Solo, Medan, Bali, Bandung."""
+    """Agregasi harian Traffic & People Counting 2023-2024/2024-2025/2025-2026/2026-2027 dengan persistent backdate cache untuk Solo, Medan, Bali, Bandung."""
     wl = (wilayah or "").strip().lower()
     if wl in ("sc-bandung", "bandung"):
         return get_history_nataru_bandung(periode=periode)
@@ -3743,14 +3784,14 @@ def get_history_nataru_region(
         raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}. Gunakan sc-solo, sc-medan, sc-bali, atau sc-bandung.")
     pk = (periode or "2025-2026").strip()
     if pk not in _REGION_NATARU_PERIODS:
-        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2024-2025, 2025-2026, atau 2026-2027.")
+        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2023-2024, 2024-2025, 2025-2026, atau 2026-2027.")
 
     reg_cfg = _REGION_NATARU_SPECS[wl]
     p_cfg = _REGION_NATARU_PERIODS[pk]
     start_d: datetime.date = p_cfg["start_date"]
     end_d: datetime.date = p_cfg["end_date"]
-    use_history_table = (pk == "2024-2025")
-    table_name: str = "tbl_smart_traffic_history" if use_history_table else reg_cfg["tables"][pk]
+    backdate_legacy_table = "tbl_traffic_sm" if pk == "2023-2024" else ("tbl_smart_traffic_history" if pk == "2024-2025" else None)
+    table_name: str = backdate_legacy_table or reg_cfg["tables"][pk]
     today_d = datetime.date.today()
     is_backdate = end_d < today_d
 
@@ -3793,9 +3834,9 @@ def get_history_nataru_region(
                     conn.execute("SET LOCAL statement_timeout = 90000")
                     eff_end = min(end_d, today_d)
 
-                    if use_history_table and cam_names:
+                    if backdate_legacy_table and cam_names:
                         h_rows = conn.execute(
-                            """
+                            f"""
                             SELECT
                                 tanggal,
                                 nama_cctv,
@@ -3804,7 +3845,7 @@ def get_history_nataru_region(
                                 SUM(COALESCE(bus, 0)) AS bus,
                                 SUM(COALESCE(truck, 0)) AS trk,
                                 SUM(COALESCE(total, 0)) AS tot
-                            FROM public.tbl_smart_traffic_history
+                            FROM public.{backdate_legacy_table}
                             WHERE tanggal BETWEEN %s AND %s
                               AND nama_cctv = ANY(%s)
                             GROUP BY tanggal, nama_cctv
@@ -3830,6 +3871,11 @@ def get_history_nataru_region(
                             slot["by_jenis"]["MOBIL PENUMPANG"] += mob_i
                             slot["by_jenis"]["BUS"] += bus_i
                             slot["by_jenis"]["MOBIL BARANG"] += trk_i
+                            cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                            cam_j["SEPEDA MOTOR"] = cam_j.get("SEPEDA MOTOR", 0) + mot_i
+                            cam_j["MOBIL PENUMPANG"] = cam_j.get("MOBIL PENUMPANG", 0) + mob_i
+                            cam_j["BUS"] = cam_j.get("BUS", 0) + bus_i
+                            cam_j["MOBIL BARANG"] = cam_j.get("MOBIL BARANG", 0) + trk_i
                     else:
                         s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
                         _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
@@ -3875,6 +3921,7 @@ def get_history_nataru_region(
                                     cam_j[ju] = cam_j.get(ju, 0) + cnt
 
                     if pp_names:
+                        pp_found = 0
                         ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
                         _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
                         probe_p = eff_end
@@ -3905,6 +3952,7 @@ def get_history_nataru_region(
                                 if not slot:
                                     continue
                                 cnt = int(tot_v or 0)
+                                pp_found += cnt
                                 cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
                                 if g_v in ("1", "male", "pria", "m", "laki-laki"):
                                     slot["jumlah_pria"] += cnt
@@ -3915,6 +3963,38 @@ def get_history_nataru_region(
                                 h_int = int(hr_v or 0)
                                 if 0 <= h_int < 24 and iso < today_d.isoformat():
                                     pp_hourly_sum[h_int] += cnt
+
+                        # Backdate fallback 2024: jika summary_human_body kosong (mis. Bali 2024), cek tbl_live_traffic_objek_vital
+                        if pp_found == 0 and is_backdate and pk == "2024-2025":
+                            try:
+                                ov_rows = conn.execute(
+                                    """
+                                    SELECT
+                                        tanggal,
+                                        nama_cctv,
+                                        SUM(COALESCE(pria, 0)) AS pria,
+                                        SUM(COALESCE(wanita, 0)) AS wanita
+                                    FROM public.tbl_live_traffic_objek_vital
+                                    WHERE tanggal BETWEEN %s AND %s
+                                      AND nama_cctv = ANY(%s)
+                                    GROUP BY tanggal, nama_cctv
+                                    """,
+                                    (start_d, eff_end, pp_names),
+                                ).fetchall()
+                                for dt_v, ch, pr_v, wn_v in ov_rows:
+                                    iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                    slot = pp_by_day.get(iso)
+                                    if not slot:
+                                        continue
+                                    pi = int(float(pr_v or 0))
+                                    wi = int(float(wn_v or 0))
+                                    slot["jumlah_pria"] += pi
+                                    slot["jumlah_wanita"] += wi
+                                    cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
+                                    cam_slot["pria"] += pi
+                                    cam_slot["wanita"] += wi
+                            except Exception:
+                                pass
         except HTTPException:
             raise
         except Exception as exc:
@@ -3942,3 +4022,275 @@ def get_history_nataru_region(
         compute_fn=_compute,
         live_ttl_sec=180.0,
     )
+
+
+@router.get("/history-nataru-region/table")
+def get_history_nataru_region_table(
+    wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, atau sc-bali"),
+    periode: str = Query(default="2025-2026", description="Periode: 2023-2024, 2024-2025, 2025-2026, atau 2026-2027"),
+    jenis_kendaraan: Optional[str] = Query(default=None),
+):
+    """Format tabel harian Counting Traffic History Nataru untuk SC Solo, SC Medan, Smart Province Bali."""
+    wl = (wilayah or "").strip().lower()
+    if wl in ("sc-bandung", "bandung"):
+        return get_history_nataru_bandung_table(periode=periode, jenis_kendaraan=jenis_kendaraan)
+    if wl not in _REGION_TRAFFIC_PAIRS:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
+
+    base = get_history_nataru_region(wilayah=wl, periode=periode)
+    jn_f = (jenis_kendaraan or "").strip().upper() or None
+    if jn_f and jn_f not in _BANDUNG_JENIS_OPTIONS:
+        raise HTTPException(status_code=400, detail=f"Jenis kendaraan tidak valid: {jenis_kendaraan}")
+
+    pairs = _REGION_TRAFFIC_PAIRS[wl]
+    period_opts = [
+        {
+            "key": k,
+            "label": v["label"],
+            "start_date": v["start_date"].isoformat(),
+            "end_date": v["end_date"].isoformat(),
+        }
+        for k, v in _REGION_NATARU_PERIODS.items()
+    ]
+
+    tot_by_loc = {p["key"]: {"masuk": 0, "keluar": 0} for p in pairs}
+    tot_in = 0
+    tot_out = 0
+    rows_out: list[dict[str, Any]] = []
+
+    for r in base["rows"]:
+        vals_out: dict[str, dict[str, int]] = {}
+        r_in = 0
+        r_out = 0
+        for pair in pairs:
+            in_cam = pair["in_nama"]
+            out_cam = pair["out_nama"]
+            if jn_f:
+                v_in = int(((r.get("by_cam_jenis") or {}).get(in_cam) or {}).get(jn_f) or 0) if in_cam else 0
+                v_out = int(((r.get("by_cam_jenis") or {}).get(out_cam) or {}).get(jn_f) or 0) if out_cam else 0
+            else:
+                v_in = int((r.get("values") or {}).get(in_cam) or 0) if in_cam else 0
+                v_out = int((r.get("values") or {}).get(out_cam) or 0) if out_cam else 0
+            vals_out[pair["key"]] = {"masuk": v_in, "keluar": v_out}
+            r_in += v_in
+            r_out += v_out
+            tot_by_loc[pair["key"]]["masuk"] += v_in
+            tot_by_loc[pair["key"]]["keluar"] += v_out
+        tot_in += r_in
+        tot_out += r_out
+        rows_out.append({
+            "date": r["date"],
+            "values": vals_out,
+            "jumlah_masuk": r_in,
+            "jumlah_keluar": r_out,
+        })
+
+    return {
+        "wilayah": wl,
+        "periode": base["periode"],
+        "periode_label": base["periode_label"],
+        "start_date": base["start_date"],
+        "end_date": base["end_date"],
+        "period_options": period_opts,
+        "jenis_kendaraan": jn_f,
+        "jenis_options": list(_BANDUNG_JENIS_OPTIONS),
+        "locations": [
+            {
+                "key": p["key"],
+                "label": p["label"],
+                "in_code": p["in_nama"].split("-")[0].split(" ")[0] if p["in_nama"] else "",
+                "in_nama": p["in_nama"],
+                "out_code": p["out_nama"].split("-")[0].split(" ")[0] if p["out_nama"] else "",
+                "out_nama": p["out_nama"],
+            }
+            for p in pairs
+        ],
+        "rows": rows_out,
+        "totals": {
+            "by_location": tot_by_loc,
+            "jumlah_masuk": tot_in,
+            "jumlah_keluar": tot_out,
+        },
+        "latency_ms": base["latency_ms"],
+    }
+
+
+@router.get("/history-nataru-region/people")
+def get_history_nataru_region_people(
+    wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, atau sc-bali"),
+    periode: str = Query(default="2025-2026", description="Periode: 2023-2024, 2024-2025, 2025-2026, atau 2026-2027"),
+):
+    """Format tabel harian Counting People History Nataru untuk SC Solo, SC Medan, Smart Province Bali."""
+    wl = (wilayah or "").strip().lower()
+    if wl in ("sc-bandung", "bandung"):
+        return get_history_nataru_bandung_people(periode=periode)
+    if wl not in _REGION_NATARU_SPECS:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
+
+    base = get_history_nataru_region(wilayah=wl, periode=periode)
+    pp_specs = _REGION_NATARU_SPECS[wl]["people"]
+    locs_meta = [
+        {"key": f"pp_{i}", "label": lbl.upper(), "cam": cam, "cctv_count": 1, "channels": [cam], "match": cam}
+        for i, (lbl, cam) in enumerate(pp_specs)
+    ]
+
+    jumlah_by_loc = {lm["key"]: {"pria": 0, "wanita": 0} for lm in locs_meta}
+    tot_pria = 0
+    tot_wanita = 0
+    rows_out: list[dict[str, Any]] = []
+
+    for pr in base["people_rows"]:
+        vals_out: dict[str, dict[str, int]] = {}
+        r_p = 0
+        r_w = 0
+        by_cam = pr.get("by_cam") or {}
+        for lm in locs_meta:
+            c = by_cam.get(lm["cam"]) or {}
+            vp = int(c.get("pria") or 0)
+            vw = int(c.get("wanita") or 0)
+            vals_out[lm["key"]] = {"pria": vp, "wanita": vw}
+            r_p += vp
+            r_w += vw
+            jumlah_by_loc[lm["key"]]["pria"] += vp
+            jumlah_by_loc[lm["key"]]["wanita"] += vw
+        tot_pria += r_p
+        tot_wanita += r_w
+        rows_out.append({
+            "date": pr["date"],
+            "values": vals_out,
+            "jumlah_pria": r_p,
+            "jumlah_wanita": r_w,
+            "jumlah_total": r_p + r_w,
+        })
+
+    return {
+        "wilayah": wl,
+        "periode": base["periode"],
+        "periode_label": base["periode_label"],
+        "start_date": base["start_date"],
+        "end_date": base["end_date"],
+        "locations": locs_meta,
+        "rows": rows_out,
+        "jumlah": jumlah_by_loc,
+        "total_keseluruhan": {k: v["pria"] + v["wanita"] for k, v in jumlah_by_loc.items()},
+        "total_pria": tot_pria,
+        "total_wanita": tot_wanita,
+        "grand_total": tot_pria + tot_wanita,
+        "latency_ms": base["latency_ms"],
+    }
+
+
+@router.get("/history-nataru-region/api")
+def get_history_nataru_region_api(
+    wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, atau sc-bali"),
+    periode: str = Query(default="all", description="Periode: all, 2023-2024, 2024-2025, 2025-2026, atau 2026-2027"),
+):
+    """API JSON gabungan Traffic + People Counting History Nataru untuk SC Solo, SC Medan, Smart Province Bali."""
+    wl = (wilayah or "").strip().lower()
+    if wl in ("sc-bandung", "bandung"):
+        return get_history_nataru_bandung_api(periode=periode)
+    if wl not in _REGION_NATARU_SPECS:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
+    p = (periode or "all").strip().lower()
+    if p == "all":
+        keys = ["2023-2024", "2024-2025", "2025-2026", "2026-2027"]
+    elif p in ("2023", "2023-2024"):
+        keys = ["2023-2024"]
+    elif p in ("2024", "2024-2025"):
+        keys = ["2024-2025"]
+    elif p in ("2025", "2025-2026"):
+        keys = ["2025-2026"]
+    elif p in ("2026", "2026-2027"):
+        keys = ["2026-2027"]
+    else:
+        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {periode}")
+    return {
+        "wilayah": wl,
+        "periode": p,
+        "data": {k: get_history_nataru_region(wilayah=wl, periode=k) for k in keys},
+    }
+
+
+@router.post("/history-nataru-region/infografis")
+async def generate_history_nataru_region_infografis(
+    wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, atau sc-bali"),
+):
+    """Proxy dinamis ke Alesha AI (`POST /api/reports/auto-schedule/{solo|medan|bali}-nataru/generate`)."""
+    import base64
+    import json as _json
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    wl = (wilayah or "").strip().lower()
+    slug_map = {
+        "sc-solo": "solo",
+        "solo": "solo",
+        "sc-medan": "medan",
+        "medan": "medan",
+        "sc-bali": "bali",
+        "bali": "bali",
+        "sc-bandung": "bandung",
+        "bandung": "bandung",
+    }
+    slug = slug_map.get(wl)
+    if not slug:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
+
+    alesha_base = settings.ALESHA_API_URL
+    gen_url = f"{alesha_base}/api/reports/auto-schedule/{slug}-nataru/generate"
+
+    def _call_alesha() -> dict[str, Any]:
+        ctx = ssl._create_unverified_context()
+        ua = "LapharTraffic/1.0"
+        req = urllib.request.Request(
+            gen_url,
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": ua},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=180, context=ctx) as resp:
+            body = _json.loads(resp.read().decode("utf-8"))
+
+        payload = body.get("data") or body
+        artifact = payload.get("artifact") or {}
+        image_data_url = str(artifact.get("image_data_url") or "").strip()
+        if not image_data_url:
+            dl_url = str(artifact.get("download_url") or "").strip()
+            if not dl_url:
+                raise RuntimeError(f"Alesha API tidak mengembalikan image_data_url infografis {slug}.")
+            full_img_url = dl_url if dl_url.startswith(("http://", "https://")) else f"{alesha_base}{dl_url}"
+            img_req = urllib.request.Request(full_img_url, headers={"User-Agent": ua}, method="GET")
+            with urllib.request.urlopen(img_req, timeout=60, context=ctx) as img_resp:
+                b64 = base64.b64encode(img_resp.read()).decode("ascii")
+            image_data_url = f"data:image/png;base64,{b64}"
+
+        return {
+            "success": True,
+            "filename": artifact.get("filename") or f"infografis_prediksi_proyeksi_nataru_{slug}_2026.png",
+            "dimensions": artifact.get("dimensions") or "1920x1080",
+            "compare_days": payload.get("compare_days") or artifact.get("compare_days"),
+            "date_label": artifact.get("date_label") or "",
+            "summary": payload.get("summary") or {},
+            "prediction": payload.get("prediction") or {},
+            "image_data_url": image_data_url,
+        }
+
+    try:
+        return await asyncio.to_thread(_call_alesha)
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal generate infografis {slug} dari Alesha ({exc.code}): {err_body or exc.reason}",
+        ) from exc
+    except Exception as exc:
+        logger.warning("Generate Infografis History Nataru %s gagal: %s", slug, exc)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gagal menghubungi layanan infografis Alesha ({alesha_base}): {exc}",
+        ) from exc
