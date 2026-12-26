@@ -3771,6 +3771,19 @@ _REGION_TRAFFIC_PAIRS: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _normalize_jenis_kendaraan(jn: Any) -> Optional[str]:
+    u = str(jn or "").strip().upper()
+    if u in ("SEPEDA MOTOR", "MOTOR", "MOTORCYCLE", "R2"):
+        return "SEPEDA MOTOR"
+    if u in ("MOBIL PENUMPANG", "MINIBUS", "MOBIL", "CAR", "SEDAN", "MPV", "SUV", "R4"):
+        return "MOBIL PENUMPANG"
+    if u in ("BUS", "MICROBUS"):
+        return "BUS"
+    if u in ("MOBIL BARANG", "TRUCK", "TRUK", "PICKUP"):
+        return "MOBIL BARANG"
+    return None
+
+
 @router.get("/history-nataru-region")
 def get_history_nataru_region(
     wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, sc-bali, atau sc-bandung"),
@@ -3914,8 +3927,8 @@ def get_history_nataru_region(
                                 else:
                                     slot["jumlah_keluar"] += cnt
                                 slot["values"][ch] = slot["values"].get(ch, 0) + cnt
-                                ju = str(jn or "").upper()
-                                if ju in slot["by_jenis"]:
+                                ju = _normalize_jenis_kendaraan(jn)
+                                if ju and ju in slot["by_jenis"]:
                                     slot["by_jenis"][ju] += cnt
                                     cam_j = slot["by_cam_jenis"].setdefault(ch, {})
                                     cam_j[ju] = cam_j.get(ju, 0) + cnt
@@ -4017,7 +4030,7 @@ def get_history_nataru_region(
 
     return _cached_fetch(
         namespace=f"history_nataru_{wl}",
-        key=pk,
+        key=f"{pk}_v2",
         is_backdate=is_backdate,
         compute_fn=_compute,
         live_ttl_sec=180.0,
