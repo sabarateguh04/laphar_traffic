@@ -372,12 +372,14 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                             use_legacy_tbl = "tbl_traffic_sm" if start_d < datetime.date(2024, 12, 1) else "tbl_smart_traffic_history"
 
                         if use_legacy_tbl:
-                            hr_expr = "EXTRACT(HOUR FROM jam)::int" if payload.granularity == "hourly" else "0"
+                            is_hr = payload.granularity == "hourly"
+                            hr_sel = "EXTRACT(HOUR FROM jam)::int AS hr" if is_hr else "0 AS hr"
+                            hr_grp = ", EXTRACT(HOUR FROM jam)::int" if is_hr else ""
                             rows_db = conn.execute(
                                 f"""
                                 SELECT
                                     tanggal,
-                                    {hr_expr} AS hr,
+                                    {hr_sel},
                                     nama_cctv,
                                     SUM(COALESCE(motor, 0)) AS mot,
                                     SUM(COALESCE(minibus, 0)) AS mob,
@@ -387,7 +389,7 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                                 FROM public.{use_legacy_tbl}
                                 WHERE tanggal BETWEEN %s AND %s
                                   AND nama_cctv = ANY(%s)
-                                GROUP BY tanggal, {hr_expr}, nama_cctv
+                                GROUP BY tanggal{hr_grp}, nama_cctv
                                 """,
                                 (start_d, eff_end, cam_names),
                             ).fetchall()
@@ -424,16 +426,22 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
 
                             if s_id is not None and e_id is not None:
                                 pad = 80000
-                                hr_expr = (
-                                    "COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0)"
-                                    if payload.granularity == "hourly"
-                                    else "0"
+                                is_hr = payload.granularity == "hourly"
+                                hr_sel = (
+                                    "COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0) AS hr"
+                                    if is_hr
+                                    else "0 AS hr"
+                                )
+                                hr_grp = (
+                                    ", COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0)"
+                                    if is_hr
+                                    else ""
                                 )
                                 rows_db = conn.execute(
                                     f"""
                                     SELECT
                                         s.ctddate,
-                                        {hr_expr} AS hr,
+                                        {hr_sel},
                                         s.channel_name,
                                         COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
                                         SUM(COALESCE(s.jml, 0)) AS tot
@@ -443,7 +451,7 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                                     WHERE s.rowid BETWEEN %s AND %s
                                       AND s.ctddate BETWEEN %s AND %s
                                       AND s.channel_name = ANY(%s)
-                                    GROUP BY s.ctddate, {hr_expr}, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                                    GROUP BY s.ctddate{hr_grp}, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
                                     """,
                                     (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
                                 ).fetchall()
@@ -565,16 +573,22 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                             _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
                     if ps_id is not None and pe_id is not None:
                         pad = 80000
-                        hr_expr = (
-                            "COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0)"
-                            if payload.granularity == "hourly"
-                            else "0"
+                        is_hr = payload.granularity == "hourly"
+                        hr_sel = (
+                            "COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0) AS hr"
+                            if is_hr
+                            else "0 AS hr"
+                        )
+                        hr_grp = (
+                            ", COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0)"
+                            if is_hr
+                            else ""
                         )
                         p_rows = conn.execute(
                             f"""
                             SELECT
                                 ctddate,
-                                {hr_expr} AS hr,
+                                {hr_sel},
                                 channel_name,
                                 LOWER(COALESCE(gender::text, '')) AS g,
                                 SUM(COALESCE(jml, 0)) AS tot
@@ -582,7 +596,7 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                             WHERE rowid BETWEEN %s AND %s
                               AND ctddate BETWEEN %s AND %s
                               AND channel_name = ANY(%s)
-                            GROUP BY ctddate, {hr_expr}, channel_name, LOWER(COALESCE(gender::text, ''))
+                            GROUP BY ctddate{hr_grp}, channel_name, LOWER(COALESCE(gender::text, ''))
                             """,
                             (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, cam_names),
                         ).fetchall()
