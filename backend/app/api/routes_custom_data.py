@@ -14,7 +14,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth import require_auth
+from app.auth import require_admin
 from app.api.routes_integrations import (
     LAPHAR_SERVER_ID,
     SM_ANALITIK_DB_NAME,
@@ -217,7 +217,7 @@ class CustomQueryIn(BaseModel):
 
 
 @router.get("/sources")
-def get_custom_data_sources(user: dict = Depends(require_auth)):
+def get_custom_data_sources(user: dict = Depends(require_admin)):
     """Daftar 5 wilayah SC & opsi jenis kendaraan untuk form Custom Data."""
     return {
         "sources": [{"wilayah": wl, "label": meta["label"]} for wl, meta in _WILAYAH_META.items()],
@@ -230,7 +230,7 @@ def get_custom_data_sources(user: dict = Depends(require_auth)):
 def get_custom_data_cctvs(
     wilayah: str = Query(..., description="sc-jogja, sc-bandung, sc-bali, sc-medan, sc-solo"),
     data_type: str = Query(default="traffic", description="traffic atau people"),
-    user: dict = Depends(require_auth),
+    user: dict = Depends(require_admin),
 ):
     """Ambil daftar CCTV (hidup & mati) yang terverifikasi memiliki data Traffic atau People Counting (live + historis)."""
     items = _fetch_all_cctvs_for_wilayah(wilayah, data_type)
@@ -247,7 +247,7 @@ def get_custom_data_cctvs(
 
 
 @router.get("/presets")
-def list_custom_presets(user: dict = Depends(require_auth)):
+def list_custom_presets(user: dict = Depends(require_admin)):
     """Daftar preset custom yang dapat dilihat user (semua shared + private milik sendiri)."""
     uname = user["username"]
     is_admin = user["role"] == "admin"
@@ -281,7 +281,7 @@ def _clean_groups(groups: list[CustomGroupIn]) -> list[dict[str, Any]]:
 
 
 @router.post("/presets")
-def create_custom_preset(payload: CustomPresetIn, user: dict = Depends(require_auth)):
+def create_custom_preset(payload: CustomPresetIn, user: dict = Depends(require_admin)):
     now_iso = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime("%Y-%m-%d %H:%M:%S")
     item = {
         "id": uuid.uuid4().hex[:12],
@@ -305,7 +305,7 @@ def create_custom_preset(payload: CustomPresetIn, user: dict = Depends(require_a
 
 
 @router.put("/presets/{preset_id}")
-def update_custom_preset(preset_id: str, payload: CustomPresetIn, user: dict = Depends(require_auth)):
+def update_custom_preset(preset_id: str, payload: CustomPresetIn, user: dict = Depends(require_admin)):
     uname = user["username"]
     is_admin = user["role"] == "admin"
     items = _load_presets()
@@ -335,7 +335,7 @@ def update_custom_preset(preset_id: str, payload: CustomPresetIn, user: dict = D
 
 
 @router.delete("/presets/{preset_id}")
-def delete_custom_preset(preset_id: str, user: dict = Depends(require_auth)):
+def delete_custom_preset(preset_id: str, user: dict = Depends(require_admin)):
     uname = user["username"]
     is_admin = user["role"] == "admin"
     items = _load_presets()
@@ -358,7 +358,7 @@ def _fmt_date_short_id(d: datetime.date) -> str:
 
 
 @router.post("/query")
-def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_auth)):
+def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_admin)):
     """Eksekusi query Custom Data berbasis Custom Titik/Simpang (Traffic IN/OUT atau People)."""
     try:
         start_d = datetime.date.fromisoformat(payload.start_date)
