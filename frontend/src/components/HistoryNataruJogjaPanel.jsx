@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import ExcelJS from "exceljs";
+import LoadingModal from "./LoadingModal.jsx";
 import {
   generateHistoryNataruJogjaInfografis,
   getHistoryNataruJogja,
@@ -1560,6 +1561,15 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
           </div>
         </div>
       )}
+      <LoadingModal
+        open={infoLoading || loading || peopleLoading}
+        title={infoLoading ? "Sedang Membuat Infografis Jogja..." : "Memuat Data History Nataru Jogja..."}
+        subtitle={
+          infoLoading
+            ? "Menyiapkan infografis Prediksi & Proyeksi Operasi Lilin 2026, mohon tunggu sebentar..."
+            : `Mengambil data Traffic & People Counting periode ${periode}, mohon tunggu sebentar...`
+        }
+      />
     </div>
   );
 }
