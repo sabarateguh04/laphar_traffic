@@ -160,7 +160,7 @@ function buildMatrix(data, rows) {
 }
 
 /** Sub-menu "History Nataru Bandung" — rekap harian 20 Des s/d 10 Jan per tahun, tampilan sama dengan Laphar Traffic. */
-export default function HistoryNataruBandungPanel() {
+export default function HistoryNataruBandungPanel({ isAdmin = false }) {
   const [periode, setPeriode] = useState("2025-2026");
   const [jenisKendaraan, setJenisKendaraan] = useState("");
   const [hideEmptyDays, setHideEmptyDays] = useState(false);
@@ -895,17 +895,19 @@ export default function HistoryNataruBandungPanel() {
               SUMBER : <span className="font-mono text-[#c5d0dc]">DB BANDUNG</span> ({data.latency_ms} ms)
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => setShowApiPanel((v) => !v)}
-            className={`h-8 px-3 rounded border text-xs font-medium ${
-              showApiPanel
-                ? "border-[#2f6fed] bg-[#2f6fed]/20 text-white"
-                : "border-[#2a3240] bg-[#1a2333] text-[#d7dee8] hover:bg-[#243044]"
-            }`}
-          >
-            {showApiPanel ? "Tutup API JSON" : "API JSON"}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowApiPanel((v) => !v)}
+              className={`h-8 px-3 rounded border text-xs font-medium ${
+                showApiPanel
+                  ? "border-[#2f6fed] bg-[#2f6fed]/20 text-white"
+                  : "border-[#2a3240] bg-[#1a2333] text-[#d7dee8] hover:bg-[#243044]"
+              }`}
+            >
+              {showApiPanel ? "Tutup API JSON" : "API JSON"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowCctvList((v) => !v)}
@@ -927,7 +929,7 @@ export default function HistoryNataruBandungPanel() {
         </div>
       </div>
 
-      {showApiPanel && (
+      {isAdmin && showApiPanel && (
         <div className="panel p-4 flex flex-col gap-3 border-[#2f6fed]/40">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>

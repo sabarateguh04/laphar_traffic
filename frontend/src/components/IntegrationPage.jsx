@@ -428,11 +428,11 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {tab === "laphar_realtime" && <LapharTrafficRealtimePanel />}
         {tab === "laphar" && <LapharTrafficPanel />}
         {isAdmin && tab === "laphar_api" && <LapharTrafficApiPanel />}
-        {tab === "history_nataru" && <HistoryNataruJogjaPanel />}
-        {tab === "history_nataru_bandung" && <HistoryNataruBandungPanel />}
-        {tab === "history_nataru_bali" && <HistoryNataruRegionPanel key="sc-bali" wilayah="sc-bali" />}
-        {tab === "history_nataru_medan" && <HistoryNataruRegionPanel key="sc-medan" wilayah="sc-medan" />}
-        {tab === "history_nataru_solo" && <HistoryNataruRegionPanel key="sc-solo" wilayah="sc-solo" />}
+        {tab === "history_nataru" && <HistoryNataruJogjaPanel isAdmin={isAdmin} />}
+        {tab === "history_nataru_bandung" && <HistoryNataruBandungPanel isAdmin={isAdmin} />}
+        {tab === "history_nataru_bali" && <HistoryNataruRegionPanel key="sc-bali" wilayah="sc-bali" isAdmin={isAdmin} />}
+        {tab === "history_nataru_medan" && <HistoryNataruRegionPanel key="sc-medan" wilayah="sc-medan" isAdmin={isAdmin} />}
+        {tab === "history_nataru_solo" && <HistoryNataruRegionPanel key="sc-solo" wilayah="sc-solo" isAdmin={isAdmin} />}
         {tab === "people" && <PeopleMobilityPanel />}
         {isAdmin && tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}
