@@ -110,10 +110,10 @@ export default function CustomDataPanel() {
     }
   }
 
-  async function loadCctvsForWilayah(wl) {
+  async function loadCctvsForWilayah(wl, dtKind = dataType) {
     setCctvLoading(true);
     try {
-      const res = await getCustomDataCctvs(wl);
+      const res = await getCustomDataCctvs(wl, dtKind);
       setAllCctvs(res.cctvs || []);
       setCctvStats({ total: res.total || 0, hidup: res.hidup || 0, mati: res.mati || 0 });
     } catch (err) {
@@ -131,9 +131,10 @@ export default function CustomDataPanel() {
 
   useEffect(() => {
     if (wilayah) {
-      loadCctvsForWilayah(wilayah);
+      loadCctvsForWilayah(wilayah, dataType);
     }
-  }, [wilayah]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wilayah, dataType]);
 
   const cctvStatusMap = useMemo(() => {
     const m = {};
@@ -1206,16 +1207,23 @@ export default function CustomDataPanel() {
                         />
                         <span className="truncate">{c.label}</span>
                       </span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
-                          c.status === "HIDUP"
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                            : c.status === "MATI"
-                            ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                            : "bg-slate-600/30 text-slate-300"
-                        }`}
-                      >
-                        {c.status}
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {c.data_source && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-[#1e293b] text-[#93c5fd] border border-[#334155]">
+                            {c.data_source}
+                          </span>
+                        )}
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            c.status === "HIDUP"
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : c.status === "MATI"
+                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                              : "bg-slate-600/30 text-slate-300"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
                       </span>
                     </label>
                   );

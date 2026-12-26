@@ -4422,6 +4422,12 @@ def start_nataru_cache_prewarmer() -> None:
                 logger.warning("[NATARU_PREWARM] Skip %s: %s", label, exc)
             time.sleep(0.3)
 
+        try:
+            from app.api.routes_custom_data import prewarm_custom_data_cctvs
+            prewarm_custom_data_cctvs()
+        except Exception as exc:
+            logger.warning("[NATARU_PREWARM] Custom CCTV prewarm skip: %s", exc)
+
     def _loop() -> None:
         time.sleep(6.0)
         _warm_once()

@@ -211,8 +211,10 @@ export const getDailyPeople = ({ wilayah, namaCctv, tanggal } = {}) => {
 
 // ---- Custom Data Builder & Presets ----
 export const getCustomDataSources = () => request("/integrations/custom-data/sources");
-export const getCustomDataCctvs = (wilayah) =>
-  request(`/integrations/custom-data/cctvs?wilayah=${encodeURIComponent(wilayah)}`);
+export const getCustomDataCctvs = (wilayah, dataType = "traffic") =>
+  request(
+    `/integrations/custom-data/cctvs?wilayah=${encodeURIComponent(wilayah)}&data_type=${encodeURIComponent(dataType)}`
+  );
 export const getCustomDataPresets = () => request("/integrations/custom-data/presets");
 export const createCustomDataPreset = (payload) =>
   request("/integrations/custom-data/presets", {

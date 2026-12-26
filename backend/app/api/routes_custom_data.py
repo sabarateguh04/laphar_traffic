@@ -31,6 +31,8 @@ router = APIRouter(prefix="/api/integrations/custom-data", tags=["custom-data"])
 _PRESETS_FILE = Path(__file__).resolve().parent.parent / "data" / "custom_reports.json"
 _PRESETS_LOCK = threading.Lock()
 _ALL_CCTV_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_CCTV_DISK_CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "backdate_cache" / "custom_cctvs"
+_CCTV_CACHE_TTL_SEC = 6 * 3600.0
 
 _WILAYAH_META: dict[str, dict[str, str]] = {
     "sc-jogja": {"label": "Smart Province DIY (Jogja)", "server_id": LAPHAR_SERVER_ID, "table": "summary_traffic_categories"},
@@ -61,26 +63,48 @@ def _save_presets(items: list[dict[str, Any]]) -> None:
         os.replace(tmp, _PRESETS_FILE)
 
 
-def _fetch_all_cctvs_for_wilayah(wilayah: str) -> list[dict[str, str]]:
-    """Ambil SEMUA CCTV (hidup & mati) dari tbl_cctv pada server wilayah terkait (cache 5 menit)."""
+def _fetch_all_cctvs_for_wilayah(wilayah: str, data_type: str = "traffic") -> list[dict[str, str]]:
+    """Ambil daftar CCTV (hidup & mati) yang BENAR-BENAR memiliki data Traffic / People (live + historis), dengan disk cache 6 jam."""
     wl = (wilayah or "").strip().lower()
+    dt_kind = "people" if (data_type or "").strip().lower() == "people" else "traffic"
     if wl not in _WILAYAH_META:
         raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
 
-    cached = _ALL_CCTV_CACHE.get(wl)
-    if cached and (time.monotonic() - cached[0]) < 300.0:
+    ckey = f"{wl}_{dt_kind}"
+    now_m = time.monotonic()
+    cached = _ALL_CCTV_CACHE.get(ckey)
+    if cached and (now_m - cached[0]) < _CCTV_CACHE_TTL_SEC:
         return cached[1]
+
+    # Cek disk cache (awet lintas restart PM2, refresh tiap 6 jam)
+    disk_fp = _CCTV_DISK_CACHE_DIR / f"{ckey}.json"
+    if disk_fp.is_file():
+        try:
+            age = time.time() - disk_fp.stat().st_mtime
+            if age < _CCTV_CACHE_TTL_SEC:
+                obj = json.loads(disk_fp.read_text(encoding="utf-8"))
+                if isinstance(obj, list) and obj:
+                    _ALL_CCTV_CACHE[ckey] = (now_m, obj)
+                    return obj
+        except Exception:
+            pass
 
     meta = _WILAYAH_META[wl]
     server = _find_server(meta["server_id"])
-    items: list[dict[str, str]] = []
-    seen: set[str] = set()
+    today_d = datetime.date.today()
+
+    status_map: dict[str, tuple[str, str]] = {}
+    recent_set: set[str] = set()
+    hist_set: set[str] = set()
+
     try:
         with _connect(server, SM_ANALITIK_DB_NAME) as conn:
             with conn.transaction():
                 conn.execute("SET LOCAL TRANSACTION READ ONLY")
-                conn.execute("SET LOCAL statement_timeout = 15000")
-                rows = conn.execute(
+                conn.execute("SET LOCAL statement_timeout = 45000")
+
+                # 1. Status hidup/mati dari tbl_cctv
+                c_rows = conn.execute(
                     """
                     SELECT
                         TRIM(nama_cctv) AS nama_cctv,
@@ -88,28 +112,77 @@ def _fetch_all_cctvs_for_wilayah(wilayah: str) -> list[dict[str, str]]:
                         COALESCE(TRIM(jenis_cctv::text), '') AS jenis
                     FROM public.tbl_cctv
                     WHERE nama_cctv IS NOT NULL AND TRIM(nama_cctv) <> ''
-                    ORDER BY TRIM(nama_cctv) ASC
                     """
                 ).fetchall()
-                for nm, st, jn in rows:
+                for nm, st, jn in c_rows:
                     nm_s = str(nm or "").strip()
-                    if not nm_s or nm_s in seen:
+                    if not nm_s:
                         continue
-                    seen.add(nm_s)
                     st_l = str(st or "").strip().lower()
                     st_norm = "HIDUP" if st_l in ("hidup", "online", "aktif", "active", "1", "y", "true", "up") else ("MATI" if st_l else "-")
-                    items.append({
-                        "key": nm_s,
-                        "label": nm_s,
-                        "status": st_norm,
-                        "jenis": str(jn or "").strip(),
-                    })
+                    status_map[nm_s] = (st_norm, str(jn or "").strip())
+
+                if dt_kind == "traffic":
+                    tbl = meta["table"]
+                    d_tr = today_d - datetime.timedelta(days=5)
+                    s_id, _ = _find_table_rowid_bounds(conn, meta["server_id"], SM_ANALITIK_DB_NAME, tbl, d_tr)
+                    if s_id is not None:
+                        r_rows = conn.execute(
+                            f"SELECT DISTINCT TRIM(channel_name) FROM public.{tbl} WHERE rowid >= %s AND jml > 0",
+                            (max(0, s_id - 20000),),
+                        ).fetchall()
+                        recent_set = {str(r[0]).strip() for r in r_rows if r[0]}
+                    has_sm = conn.execute("SELECT to_regclass('public.tbl_traffic_sm')").fetchone()[0]
+                    if has_sm:
+                        h_rows = conn.execute("SELECT DISTINCT TRIM(nama_cctv) FROM public.tbl_traffic_sm WHERE total > 0").fetchall()
+                        hist_set = {str(r[0]).strip() for r in h_rows if r[0]}
+                else:
+                    d_pp = today_d - datetime.timedelta(days=14)
+                    ps_id, _ = _find_table_rowid_bounds(conn, meta["server_id"], SM_ANALITIK_DB_NAME, "summary_human_body", d_pp)
+                    if ps_id is not None:
+                        p_rows = conn.execute(
+                            "SELECT DISTINCT TRIM(channel_name) FROM public.summary_human_body WHERE rowid >= %s AND jml > 0",
+                            (max(0, ps_id - 20000),),
+                        ).fetchall()
+                        recent_set = {str(r[0]).strip() for r in p_rows if r[0]}
     except Exception as exc:
-        logger.warning("Gagal memuat daftar CCTV untuk %s: %s", wl, exc)
+        logger.warning("Gagal memuat daftar CCTV aktif %s (%s): %s", wl, dt_kind, exc)
         raise HTTPException(status_code=503, detail=f"Gagal memuat daftar CCTV {meta['label']}: {exc}") from exc
 
-    _ALL_CCTV_CACHE[wl] = (time.monotonic(), items)
+    all_active = sorted(recent_set | hist_set)
+    items: list[dict[str, str]] = []
+    for nm_s in all_active:
+        st_norm, jn_s = status_map.get(nm_s, ("-", ""))
+        src_tag = "LIVE" if nm_s in recent_set else "HISTORIS"
+        items.append({
+            "key": nm_s,
+            "label": nm_s,
+            "status": st_norm,
+            "jenis": jn_s,
+            "data_source": src_tag,
+        })
+
+    _ALL_CCTV_CACHE[ckey] = (now_m, items)
+    try:
+        _CCTV_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = disk_fp.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, disk_fp)
+    except Exception:
+        pass
     return items
+
+
+def prewarm_custom_data_cctvs() -> None:
+    """Pre-warm daftar CCTV yang memiliki data Traffic & People untuk ke-5 SC."""
+    for wl in _WILAYAH_META.keys():
+        for dt_kind in ("traffic", "people"):
+            try:
+                _fetch_all_cctvs_for_wilayah(wl, dt_kind)
+                logger.info("[CUSTOM_CCTV_PREWARM] Ready: %s (%s)", wl, dt_kind)
+            except Exception as exc:
+                logger.warning("[CUSTOM_CCTV_PREWARM] Skip %s (%s): %s", wl, dt_kind, exc)
+            time.sleep(0.3)
 
 
 class CustomGroupIn(BaseModel):
@@ -155,14 +228,16 @@ def get_custom_data_sources(user: dict = Depends(require_auth)):
 @router.get("/cctvs")
 def get_custom_data_cctvs(
     wilayah: str = Query(..., description="sc-jogja, sc-bandung, sc-bali, sc-medan, sc-solo"),
+    data_type: str = Query(default="traffic", description="traffic atau people"),
     user: dict = Depends(require_auth),
 ):
-    """Ambil SEMUA daftar CCTV (hidup & mati) dari server wilayah yang dipilih."""
-    items = _fetch_all_cctvs_for_wilayah(wilayah)
+    """Ambil daftar CCTV (hidup & mati) yang terverifikasi memiliki data Traffic atau People Counting (live + historis)."""
+    items = _fetch_all_cctvs_for_wilayah(wilayah, data_type)
     hidup_cnt = sum(1 for x in items if x["status"] == "HIDUP")
     mati_cnt = sum(1 for x in items if x["status"] == "MATI")
     return {
         "wilayah": wilayah,
+        "data_type": data_type,
         "total": len(items),
         "hidup": hidup_cnt,
         "mati": mati_cnt,
