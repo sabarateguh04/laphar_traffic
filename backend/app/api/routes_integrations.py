@@ -2594,6 +2594,9 @@ def _resolve_traffic_table(conn, server_id: str) -> str:
     return tbl
 
 
+_DAILY_START_ROWID_CACHE: dict[tuple[str, str, str, datetime.date], int] = {}
+
+
 def _find_table_rowid_bounds(
     conn,
     server_id: str,
@@ -2614,6 +2617,12 @@ def _find_table_rowid_bounds(
     if not bounds or bounds[0] is None or bounds[1] is None:
         return None, None
     lo, hi = int(bounds[0]), int(bounds[1])
+
+    # Fast path untuk hari ini: start_id tidak pernah berubah sepanjang hari, end_id selalu MAX(rowid)
+    if target_date == today and cache_key in _DAILY_START_ROWID_CACHE:
+        cached_start = _DAILY_START_ROWID_CACHE[cache_key]
+        if cached_start <= hi:
+            return cached_start, hi
 
     def first_row_at_or_after(rid: int):
         return conn.execute(
@@ -2637,6 +2646,11 @@ def _find_table_rowid_bounds(
 
     if start_id is None:
         return None, None
+
+    # Untuk hari ini, tidak perlu binary search besok — end_id adalah MAX(rowid) saat ini
+    if target_date >= today:
+        _DAILY_START_ROWID_CACHE[cache_key] = start_id
+        return start_id, hi
 
     next_day = target_date + datetime.timedelta(days=1)
     l, r = start_id, hi
@@ -3330,12 +3344,15 @@ def get_history_nataru_bandung(
 
                     # 1. Traffic aggregated by (ctddate, channel_name, jenis_kendaraan) using rowid bounds
                     eff_end = min(q_end, today_d)
-                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
-                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                    probe_d = eff_end
-                    while e_id is None and probe_d > q_start:
-                        probe_d -= datetime.timedelta(days=1)
-                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+                    if q_start == eff_end:
+                        s_id, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
+                    else:
+                        s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
+                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                        probe_d = eff_end
+                        while e_id is None and probe_d > q_start:
+                            probe_d -= datetime.timedelta(days=1)
+                            _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
                     if s_id is not None and e_id is not None:
                         pad = 80000
@@ -3375,12 +3392,15 @@ def get_history_nataru_bandung(
                                 cam_j[ju] = cam_j.get(ju, 0) + cnt
 
                     # 2. People Counting aggregated by (ctddate, channel_name, hour, gender) from summary_human_body
-                    ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
-                    _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
-                    probe_p = eff_end
-                    while pe_id is None and probe_p > q_start:
-                        probe_p -= datetime.timedelta(days=1)
-                        _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
+                    if q_start == eff_end:
+                        ps_id, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
+                    else:
+                        ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
+                        _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
+                        probe_p = eff_end
+                        while pe_id is None and probe_p > q_start:
+                            probe_p -= datetime.timedelta(days=1)
+                            _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
 
                     if ps_id is not None and pe_id is not None:
                         pad = 80000
@@ -3450,7 +3470,7 @@ def get_history_nataru_bandung(
             key=f"{pk}_day_{today_d.isoformat()}",
             is_backdate=False,
             compute_fn=lambda: _compute(today_d, today_d),
-            live_ttl_sec=0.0,
+            live_ttl_sec=5.0,
         )
         return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
 
@@ -3928,12 +3948,15 @@ def get_history_nataru_region(
                             cam_j["BUS"] = cam_j.get("BUS", 0) + bus_i
                             cam_j["MOBIL BARANG"] = cam_j.get("MOBIL BARANG", 0) + trk_i
                     else:
-                        s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
-                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                        probe_d = eff_end
-                        while e_id is None and probe_d > q_start:
-                            probe_d -= datetime.timedelta(days=1)
-                            _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+                        if q_start == eff_end:
+                            s_id, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
+                        else:
+                            s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
+                            _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                            probe_d = eff_end
+                            while e_id is None and probe_d > q_start:
+                                probe_d -= datetime.timedelta(days=1)
+                                _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
                         if s_id is not None and e_id is not None and cam_names:
                             pad = 80000
@@ -3973,12 +3996,15 @@ def get_history_nataru_region(
 
                     if pp_names:
                         pp_found = 0
-                        ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
-                        _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
-                        probe_p = eff_end
-                        while pe_id is None and probe_p > q_start:
-                            probe_p -= datetime.timedelta(days=1)
-                            _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
+                        if q_start == eff_end:
+                            ps_id, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
+                        else:
+                            ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
+                            _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
+                            probe_p = eff_end
+                            while pe_id is None and probe_p > q_start:
+                                probe_p -= datetime.timedelta(days=1)
+                                _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
                         if ps_id is not None and pe_id is not None:
                             pad = 80000
                             p_rows = conn.execute(
@@ -4080,7 +4106,7 @@ def get_history_nataru_region(
             key=f"{pk}_day_{today_d.isoformat()}_v2",
             is_backdate=False,
             compute_fn=lambda: _compute(today_d, today_d),
-            live_ttl_sec=0.0,
+            live_ttl_sec=5.0,
         )
         return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
 
