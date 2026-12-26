@@ -2597,6 +2597,10 @@ def _resolve_traffic_table(conn, server_id: str) -> str:
 _DAILY_START_ROWID_CACHE: dict[tuple[str, str, str, datetime.date], int] = {}
 
 
+def _today_wib() -> datetime.date:
+    return (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).date()
+
+
 def _find_table_rowid_bounds(
     conn,
     server_id: str,
@@ -2608,7 +2612,7 @@ def _find_table_rowid_bounds(
     if table_name not in ("summary_traffic_categories", "summary_traffic_category", "summary_human_body"):
         raise ValueError(f"Unsupported table: {table_name}")
 
-    today = datetime.date.today()
+    today = _today_wib()
     cache_key = (server_id, db_name, table_name, target_date)
     if target_date < today and cache_key in _DAILY_ROWID_CACHE:
         return _DAILY_ROWID_CACHE[cache_key]
@@ -3303,7 +3307,7 @@ def get_history_nataru_bandung(
     start_d: datetime.date = cfg["start_date"]
     end_d: datetime.date = cfg["end_date"]
     table_name: str = cfg["table"]
-    today_d = datetime.date.today()
+    today_d = _today_wib()
     is_backdate = end_d < today_d
 
     def _compute(q_start: datetime.date, q_end: datetime.date) -> dict[str, Any]:
@@ -3872,7 +3876,7 @@ def get_history_nataru_region(
     end_d: datetime.date = p_cfg["end_date"]
     backdate_legacy_table = "tbl_traffic_sm" if pk == "2023-2024" else ("tbl_smart_traffic_history" if pk == "2024-2025" else None)
     table_name: str = backdate_legacy_table or reg_cfg["tables"][pk]
-    today_d = datetime.date.today()
+    today_d = _today_wib()
     is_backdate = end_d < today_d
 
     def _compute(q_start: datetime.date, q_end: datetime.date) -> dict[str, Any]:
