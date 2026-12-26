@@ -35,10 +35,10 @@ const OTHER_MENU_GROUPS = [
     ],
   },
   {
-    group: "SM-ANALITIK",
+    group: "DATA CCTV SM-PROVINCE",
     items: [
-      { id: "sm_analitik", label: "SM-ANALITIK" },
-      { id: "sm_analitik_api", label: "SM-ANALITIK - API", adminOnly: true },
+      { id: "sm_analitik", label: "DATA CCTV SM-PROVINCE" },
+      { id: "sm_analitik_api", label: "DATA CCTV SM-PROVINCE - API", adminOnly: true },
     ],
   },
 ];

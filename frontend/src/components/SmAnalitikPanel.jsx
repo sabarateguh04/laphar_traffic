@@ -32,7 +32,7 @@ export default function SmAnalitikPanel() {
       const res = await getSmAnalitik();
       setData(res);
     } catch (err) {
-      setError(err.message || "Gagal memuat data SM-ANALITIK");
+      setError(err.message || "Gagal memuat DATA CCTV SM-PROVINCE");
     } finally {
       setLoading(false);
     }
@@ -171,7 +171,7 @@ export default function SmAnalitikPanel() {
       <div className="panel p-3 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h2 className="kicker">SM-ANALITIK — Daftar CCTV Semua Source SM &amp; Kodal</h2>
+            <h2 className="kicker">DATA CCTV SM-PROVINCE — Daftar CCTV Semua Source SM &amp; Kodal</h2>
             <p className="text-[11px] text-[#6d788a] mt-0.5">
               Sumber: <code className="bg-[#0e1218] px-1 rounded">sm_master_data.public.tbl_cctv</code> JOIN{" "}
               <code className="bg-[#0e1218] px-1 rounded">tbl_polda</code>,{" "}
