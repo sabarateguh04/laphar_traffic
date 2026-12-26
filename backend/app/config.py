@@ -45,6 +45,8 @@ class Settings:
     )
     AUTH_OPERATOR_USERNAME: str = (os.getenv("AUTH_OPERATOR_USERNAME") or "").strip()
     AUTH_OPERATOR_PASSWORD: str = os.getenv("AUTH_OPERATOR_PASSWORD") or ""
+    AUTH_KAMSEL_USERNAME: str = (os.getenv("AUTH_KAMSEL_USERNAME") or "kamsel").strip()
+    AUTH_KAMSEL_PASSWORD: str = os.getenv("AUTH_KAMSEL_PASSWORD") or "kamsel26!"
 
     AUTH_SECRET: str = os.getenv("AUTH_SECRET", "").strip()
     # Fallback random per-proses bila AUTH_SECRET kosong (tidak pernah diturunkan dari password)

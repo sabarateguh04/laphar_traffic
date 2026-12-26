@@ -38,6 +38,10 @@ def _configured_accounts() -> list[tuple[str, str, str]]:
         accounts.append(
             ("operator", settings.AUTH_OPERATOR_USERNAME, settings.AUTH_OPERATOR_PASSWORD)
         )
+    if settings.AUTH_KAMSEL_USERNAME and settings.AUTH_KAMSEL_PASSWORD:
+        accounts.append(
+            ("operator", settings.AUTH_KAMSEL_USERNAME, settings.AUTH_KAMSEL_PASSWORD)
+        )
     return accounts
 
 

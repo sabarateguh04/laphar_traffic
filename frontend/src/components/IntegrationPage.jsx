@@ -24,21 +24,21 @@ const OTHER_MENU_GROUPS = [
     items: [
       { id: "laphar_realtime", label: "Laphar Traffic Realtime" },
       { id: "laphar", label: "Laphar Traffic per-jam" },
-      { id: "laphar_api", label: "Laphar Traffic - API" },
+      { id: "laphar_api", label: "Laphar Traffic - API", adminOnly: true },
     ],
   },
   {
     group: "People Mobility",
     items: [
       { id: "people", label: "People Mobility" },
-      { id: "people_api", label: "People Mobility - API" },
+      { id: "people_api", label: "People Mobility - API", adminOnly: true },
     ],
   },
   {
     group: "SM-ANALITIK",
     items: [
       { id: "sm_analitik", label: "SM-ANALITIK" },
-      { id: "sm_analitik_api", label: "SM-ANALITIK - API" },
+      { id: "sm_analitik_api", label: "SM-ANALITIK - API", adminOnly: true },
     ],
   },
 ];
@@ -265,9 +265,13 @@ export default function IntegrationPage({ userRole = "operator" }) {
     return t.name.toLowerCase().includes(q) || t.schema.toLowerCase().includes(q);
   });
 
+  const visibleOtherGroups = OTHER_MENU_GROUPS.map((grp) => ({
+    ...grp,
+    items: isAdmin ? grp.items : grp.items.filter((it) => !it.adminOnly),
+  })).filter((grp) => grp.items.length > 0);
   const allOtherGroups = isAdmin
-    ? [...OTHER_MENU_GROUPS, { group: "Admin", items: [{ id: "server", label: "Server & Query" }] }]
-    : OTHER_MENU_GROUPS;
+    ? [...visibleOtherGroups, { group: "Admin", items: [{ id: "server", label: "Server & Query" }] }]
+    : visibleOtherGroups;
   const activeOtherItem = allOtherGroups.flatMap((g) => g.items).find((it) => it.id === tab) || null;
 
   return (
@@ -423,16 +427,16 @@ export default function IntegrationPage({ userRole = "operator" }) {
 
         {tab === "laphar_realtime" && <LapharTrafficRealtimePanel />}
         {tab === "laphar" && <LapharTrafficPanel />}
-        {tab === "laphar_api" && <LapharTrafficApiPanel />}
+        {isAdmin && tab === "laphar_api" && <LapharTrafficApiPanel />}
         {tab === "history_nataru" && <HistoryNataruJogjaPanel />}
         {tab === "history_nataru_bandung" && <HistoryNataruBandungPanel />}
         {tab === "history_nataru_bali" && <HistoryNataruRegionPanel key="sc-bali" wilayah="sc-bali" />}
         {tab === "history_nataru_medan" && <HistoryNataruRegionPanel key="sc-medan" wilayah="sc-medan" />}
         {tab === "history_nataru_solo" && <HistoryNataruRegionPanel key="sc-solo" wilayah="sc-solo" />}
         {tab === "people" && <PeopleMobilityPanel />}
-        {tab === "people_api" && <PeopleMobilityApiPanel />}
+        {isAdmin && tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}
-        {tab === "sm_analitik_api" && <SmAnalitikApiPanel />}
+        {isAdmin && tab === "sm_analitik_api" && <SmAnalitikApiPanel />}
 
         {isAdmin && tab === "server" && (
           <>
