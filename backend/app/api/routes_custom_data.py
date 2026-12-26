@@ -1,4 +1,4 @@
-"""Router Custom Data — Builder laporan Traffic & People (Harian / Per-Jam) + CRUD preset Shared/Private."""
+"""Router Custom Data — Builder laporan Traffic & People (Harian / Per-Jam) dengan Custom Titik/Simpang + semua CCTV hidup/mati + CRUD preset Shared/Private."""
 from __future__ import annotations
 
 import datetime
@@ -11,19 +11,14 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import require_auth
 from app.api.routes_integrations import (
-    LAPHAR_DB_NAME,
-    LAPHAR_LOCATIONS,
     LAPHAR_SERVER_ID,
     SM_ANALITIK_DB_NAME,
     _BANDUNG_JENIS_OPTIONS,
-    _BANDUNG_PEOPLE_CAMS,
-    _BANDUNG_TRAFFIC_SPECS,
-    _REGION_NATARU_SPECS,
     _connect,
     _find_server,
     _find_table_rowid_bounds,
@@ -35,7 +30,7 @@ router = APIRouter(prefix="/api/integrations/custom-data", tags=["custom-data"])
 
 _PRESETS_FILE = Path(__file__).resolve().parent.parent / "data" / "custom_reports.json"
 _PRESETS_LOCK = threading.Lock()
-_JOGJA_CCTV_CACHE: dict[str, Any] = {}
+_ALL_CCTV_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
 
 _WILAYAH_META: dict[str, dict[str, str]] = {
     "sc-jogja": {"label": "Smart Province DIY (Jogja)", "server_id": LAPHAR_SERVER_ID, "table": "summary_traffic_categories"},
@@ -66,71 +61,62 @@ def _save_presets(items: list[dict[str, Any]]) -> None:
         os.replace(tmp, _PRESETS_FILE)
 
 
-def _get_jogja_cctvs() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    """Ambil daftar 20 CCTV batas provinsi DIY & CCTV People Counting aktif DIY (di-cache di memori)."""
-    if _JOGJA_CCTV_CACHE.get("traffic") is not None:
-        return _JOGJA_CCTV_CACHE["traffic"], _JOGJA_CCTV_CACHE["people"]
+def _fetch_all_cctvs_for_wilayah(wilayah: str) -> list[dict[str, str]]:
+    """Ambil SEMUA CCTV (hidup & mati) dari tbl_cctv pada server wilayah terkait (cache 5 menit)."""
+    wl = (wilayah or "").strip().lower()
+    if wl not in _WILAYAH_META:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
 
-    tr_list: list[dict[str, str]] = []
-    pp_list: list[dict[str, str]] = []
+    cached = _ALL_CCTV_CACHE.get(wl)
+    if cached and (time.monotonic() - cached[0]) < 300.0:
+        return cached[1]
+
+    meta = _WILAYAH_META[wl]
+    server = _find_server(meta["server_id"])
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
     try:
-        server = _find_server(LAPHAR_SERVER_ID)
-        codes = [c for loc in LAPHAR_LOCATIONS for c in (loc["in_code"], loc["out_code"])]
-        with _connect(server, LAPHAR_DB_NAME) as conn:
+        with _connect(server, SM_ANALITIK_DB_NAME) as conn:
             with conn.transaction():
                 conn.execute("SET LOCAL TRANSACTION READ ONLY")
-                conn.execute("SET LOCAL statement_timeout = 12000")
+                conn.execute("SET LOCAL statement_timeout = 15000")
                 rows = conn.execute(
                     """
-                    SELECT split_part(nama_cctv, ' ', 1) AS code, nama_cctv
+                    SELECT
+                        TRIM(nama_cctv) AS nama_cctv,
+                        COALESCE(TRIM(status::text), '') AS status,
+                        COALESCE(TRIM(jenis_cctv::text), '') AS jenis
                     FROM public.tbl_cctv
-                    WHERE split_part(nama_cctv, ' ', 1) = ANY(%s)
-                    """,
-                    (codes,),
-                ).fetchall()
-                code_to_name = {str(r[0]): str(r[1]) for r in rows if r[0] and r[1]}
-                for loc in LAPHAR_LOCATIONS:
-                    if loc["in_code"] in code_to_name:
-                        tr_list.append({"key": code_to_name[loc["in_code"]], "label": f"{loc['label']} (IN)", "direction": "IN"})
-                    if loc["out_code"] in code_to_name:
-                        tr_list.append({"key": code_to_name[loc["out_code"]], "label": f"{loc['label']} (OUT)", "direction": "OUT"})
-
-                p_rows = conn.execute(
-                    """
-                    SELECT DISTINCT channel_name
-                    FROM public.summary_human_body
-                    WHERE ctddate >= CURRENT_DATE - INTERVAL '14 days'
-                      AND channel_name IS NOT NULL
-                    ORDER BY channel_name
-                    LIMIT 30
+                    WHERE nama_cctv IS NOT NULL AND TRIM(nama_cctv) <> ''
+                    ORDER BY TRIM(nama_cctv) ASC
                     """
                 ).fetchall()
-                for (ch,) in p_rows:
-                    if ch:
-                        pp_list.append({"key": str(ch), "label": str(ch)})
+                for nm, st, jn in rows:
+                    nm_s = str(nm or "").strip()
+                    if not nm_s or nm_s in seen:
+                        continue
+                    seen.add(nm_s)
+                    st_l = str(st or "").strip().lower()
+                    st_norm = "HIDUP" if st_l in ("hidup", "online", "aktif", "active", "1", "y", "true", "up") else ("MATI" if st_l else "-")
+                    items.append({
+                        "key": nm_s,
+                        "label": nm_s,
+                        "status": st_norm,
+                        "jenis": str(jn or "").strip(),
+                    })
     except Exception as exc:
-        logger.warning("Gagal memuat CCTV Jogja untuk Custom Data: %s", exc)
+        logger.warning("Gagal memuat daftar CCTV untuk %s: %s", wl, exc)
+        raise HTTPException(status_code=503, detail=f"Gagal memuat daftar CCTV {meta['label']}: {exc}") from exc
 
-    if tr_list:
-        _JOGJA_CCTV_CACHE["traffic"] = tr_list
-        _JOGJA_CCTV_CACHE["people"] = pp_list
-    return tr_list, pp_list
+    _ALL_CCTV_CACHE[wl] = (time.monotonic(), items)
+    return items
 
 
-def _get_source_cctvs(wilayah: str) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-    wl = (wilayah or "").strip().lower()
-    if wl == "sc-jogja":
-        return _get_jogja_cctvs()
-    if wl == "sc-bandung":
-        tr = [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in _BANDUNG_TRAFFIC_SPECS]
-        pp = [{"key": cam, "label": lbl} for lbl, cam in _BANDUNG_PEOPLE_CAMS]
-        return tr, pp
-    if wl in _REGION_NATARU_SPECS:
-        spec = _REGION_NATARU_SPECS[wl]
-        tr = [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in spec["traffic"]]
-        pp = [{"key": cam, "label": lbl} for lbl, cam in spec["people"]]
-        return tr, pp
-    raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}")
+class CustomGroupIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    in_cctvs: list[str] = Field(default_factory=list)
+    out_cctvs: list[str] = Field(default_factory=list)
+    cctvs: list[str] = Field(default_factory=list)
 
 
 class CustomPresetIn(BaseModel):
@@ -141,7 +127,7 @@ class CustomPresetIn(BaseModel):
     end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     granularity: Literal["daily", "hourly"] = "daily"
     jenis_kendaraan: Optional[str] = None
-    cctvs: list[str] = Field(default_factory=list)
+    groups: list[CustomGroupIn] = Field(default_factory=list)
     visibility: Literal["shared", "private"] = "shared"
 
 
@@ -153,25 +139,34 @@ class CustomQueryIn(BaseModel):
     end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     granularity: Literal["daily", "hourly"] = "daily"
     jenis_kendaraan: Optional[str] = None
-    cctvs: list[str] = Field(default_factory=list)
+    groups: list[CustomGroupIn] = Field(default_factory=list)
 
 
 @router.get("/sources")
 def get_custom_data_sources(user: dict = Depends(require_auth)):
-    """Daftar 5 wilayah SC beserta list CCTV Traffic & People untuk form Custom Data."""
-    out = []
-    for wl, meta in _WILAYAH_META.items():
-        tr, pp = _get_source_cctvs(wl)
-        out.append({
-            "wilayah": wl,
-            "label": meta["label"],
-            "traffic_cctvs": tr,
-            "people_cctvs": pp,
-        })
+    """Daftar 5 wilayah SC & opsi jenis kendaraan untuk form Custom Data."""
     return {
-        "sources": out,
+        "sources": [{"wilayah": wl, "label": meta["label"]} for wl, meta in _WILAYAH_META.items()],
         "jenis_options": list(_BANDUNG_JENIS_OPTIONS),
         "current_user": user,
+    }
+
+
+@router.get("/cctvs")
+def get_custom_data_cctvs(
+    wilayah: str = Query(..., description="sc-jogja, sc-bandung, sc-bali, sc-medan, sc-solo"),
+    user: dict = Depends(require_auth),
+):
+    """Ambil SEMUA daftar CCTV (hidup & mati) dari server wilayah yang dipilih."""
+    items = _fetch_all_cctvs_for_wilayah(wilayah)
+    hidup_cnt = sum(1 for x in items if x["status"] == "HIDUP")
+    mati_cnt = sum(1 for x in items if x["status"] == "MATI")
+    return {
+        "wilayah": wilayah,
+        "total": len(items),
+        "hidup": hidup_cnt,
+        "mati": mati_cnt,
+        "cctvs": items,
     }
 
 
@@ -194,6 +189,21 @@ def list_custom_presets(user: dict = Depends(require_auth)):
     return {"presets": visible}
 
 
+def _clean_groups(groups: list[CustomGroupIn]) -> list[dict[str, Any]]:
+    out = []
+    for g in groups:
+        nm = (g.name or "").strip()
+        if not nm:
+            continue
+        out.append({
+            "name": nm,
+            "in_cctvs": [c.strip() for c in g.in_cctvs if c and c.strip()],
+            "out_cctvs": [c.strip() for c in g.out_cctvs if c and c.strip()],
+            "cctvs": [c.strip() for c in g.cctvs if c and c.strip()],
+        })
+    return out
+
+
 @router.post("/presets")
 def create_custom_preset(payload: CustomPresetIn, user: dict = Depends(require_auth)):
     now_iso = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime("%Y-%m-%d %H:%M:%S")
@@ -206,7 +216,7 @@ def create_custom_preset(payload: CustomPresetIn, user: dict = Depends(require_a
         "end_date": payload.end_date,
         "granularity": payload.granularity,
         "jenis_kendaraan": (payload.jenis_kendaraan or "").strip().upper() or "",
-        "cctvs": [c.strip() for c in payload.cctvs if c and c.strip()],
+        "groups": _clean_groups(payload.groups),
         "visibility": payload.visibility,
         "created_by": user["username"],
         "created_at": now_iso,
@@ -240,7 +250,7 @@ def update_custom_preset(preset_id: str, payload: CustomPresetIn, user: dict = D
         "end_date": payload.end_date,
         "granularity": payload.granularity,
         "jenis_kendaraan": (payload.jenis_kendaraan or "").strip().upper() or "",
-        "cctvs": [c.strip() for c in payload.cctvs if c and c.strip()],
+        "groups": _clean_groups(payload.groups),
         "visibility": payload.visibility,
         "updated_at": now_iso,
     })
@@ -273,7 +283,7 @@ def _fmt_date_short_id(d: datetime.date) -> str:
 
 @router.post("/query")
 def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_auth)):
-    """Eksekusi query Custom Data (Traffic / People, Harian / Per-Jam, rentang tanggal bebas)."""
+    """Eksekusi query Custom Data berbasis Custom Titik/Simpang (Traffic IN/OUT atau People)."""
     try:
         start_d = datetime.date.fromisoformat(payload.start_date)
         end_d = datetime.date.fromisoformat(payload.end_date)
@@ -289,20 +299,24 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
     if payload.granularity == "daily" and span_days > 62:
         raise HTTPException(status_code=400, detail="Mode Total Harian maksimal rentang 62 hari")
 
+    cleaned_groups = _clean_groups(payload.groups)
+    if not cleaned_groups:
+        raise HTTPException(status_code=400, detail="Tambahkan minimal 1 Titik / Simpang beserta CCTV-nya terlebih dahulu.")
+
+    all_cams_set: set[str] = set()
+    for g in cleaned_groups:
+        if payload.data_type == "traffic":
+            all_cams_set.update(g["in_cctvs"])
+            all_cams_set.update(g["out_cctvs"])
+        else:
+            all_cams_set.update(g["cctvs"])
+
+    cam_names = sorted(all_cams_set)
+    if not cam_names:
+        raise HTTPException(status_code=400, detail="Pilih minimal 1 CCTV pada Titik / Simpang yang dibuat.")
+
     wl = payload.wilayah
     meta = _WILAYAH_META[wl]
-    tr_all, pp_all = _get_source_cctvs(wl)
-    avail = tr_all if payload.data_type == "traffic" else pp_all
-    if not avail:
-        raise HTTPException(status_code=400, detail=f"Tidak ada CCTV {payload.data_type} terkonfigurasi untuk {meta['label']}")
-
-    selected_set = set(payload.cctvs) if payload.cctvs else None
-    locs = [x for x in avail if (selected_set is None or x["key"] in selected_set)]
-    if not locs:
-        locs = list(avail)
-
-    cam_names = [x["key"] for x in locs]
-    cam_dir = {x["key"]: x.get("direction", "IN") for x in locs}
     jn_filter = (payload.jenis_kendaraan or "").strip().upper() or None
     if jn_filter and jn_filter not in _BANDUNG_JENIS_OPTIONS:
         jn_filter = None
@@ -319,7 +333,6 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
     server = _find_server(meta["server_id"])
     single_day = (start_d == end_d)
 
-    # Build row buckets
     row_keys: list[tuple[str, str]] = []
     if payload.granularity == "daily":
         for d in days_list:
@@ -331,20 +344,21 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                 rl = f"{h:02d}:00 – {(h + 1) % 24:02d}:00" if single_day else f"{_fmt_date_short_id(d)} {h:02d}:00"
                 row_keys.append((rk, rl))
 
-    if payload.data_type == "traffic":
-        buckets: dict[str, dict[str, Any]] = {
-            rk: {
-                "row_key": rk,
-                "row_label": rl,
-                "values": {c: 0 for c in cam_names},
-                "jumlah_masuk": 0,
-                "jumlah_keluar": 0,
-                "total": 0,
-            }
-            for rk, rl in row_keys
+    group_metas = [
+        {
+            "key": f"grp_{idx}",
+            "label": g["name"],
+            "in_cctvs": g["in_cctvs"],
+            "out_cctvs": g["out_cctvs"],
+            "cctvs": g["cctvs"],
         }
+        for idx, g in enumerate(cleaned_groups)
+    ]
+
+    if payload.data_type == "traffic":
+        # Raw counts per (row_key, channel_name)
+        raw_counts: dict[str, dict[str, int]] = {rk: {} for rk, _ in row_keys}
         classes = {"SEPEDA MOTOR": 0, "MOBIL PENUMPANG": 0, "BUS": 0, "MOBIL BARANG": 0}
-        by_cam_tot = {c: 0 for c in cam_names}
 
         try:
             with _connect(server, SM_ANALITIK_DB_NAME) as conn:
@@ -353,7 +367,6 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                     conn.execute("SET LOCAL statement_timeout = 90000")
 
                     if start_d <= eff_end:
-                        # Routing otomatis backdate < 2025-03-01 (tbl_traffic_sm / tbl_smart_traffic_history) vs modern (summary_traffic_*)
                         use_legacy_tbl: Optional[str] = None
                         if wl in ("sc-solo", "sc-bali", "sc-medan") and end_d < datetime.date(2025, 3, 1):
                             use_legacy_tbl = "tbl_traffic_sm" if start_d < datetime.date(2024, 12, 1) else "tbl_smart_traffic_history"
@@ -381,8 +394,8 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                             for dt_v, hr_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in rows_db:
                                 iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                                 rk = iso if payload.granularity == "daily" else f"{iso}|{int(hr_v or 0):02d}"
-                                slot = buckets.get(rk)
-                                if not slot or ch not in by_cam_tot:
+                                rmap = raw_counts.get(rk)
+                                if rmap is None:
                                     continue
                                 m_i = int(float(mot_v or 0))
                                 c_i = int(float(mob_v or 0))
@@ -396,13 +409,7 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                                     cnt = int(float(tot_v or 0)) or (m_i + c_i + b_i + t_i)
                                     for jk, jv in jmap.items():
                                         classes[jk] += jv
-                                slot["values"][ch] += cnt
-                                by_cam_tot[ch] += cnt
-                                if cam_dir.get(ch, "IN") == "IN":
-                                    slot["jumlah_masuk"] += cnt
-                                else:
-                                    slot["jumlah_keluar"] += cnt
-                                slot["total"] += cnt
+                                rmap[ch] = rmap.get(ch, 0) + cnt
                         else:
                             table_name = meta["table"]
                             if start_d == eff_end:
@@ -443,20 +450,14 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                                 for dt_v, hr_v, ch, jn_raw, tot_v in rows_db:
                                     iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                                     rk = iso if payload.granularity == "daily" else f"{iso}|{int(hr_v or 0):02d}"
-                                    slot = buckets.get(rk)
-                                    if not slot or ch not in by_cam_tot:
+                                    rmap = raw_counts.get(rk)
+                                    if rmap is None:
                                         continue
                                     norm_j = _normalize_jenis_kendaraan(jn_raw)
                                     if jn_filter and norm_j != jn_filter:
                                         continue
                                     cnt = int(tot_v or 0)
-                                    slot["values"][ch] += cnt
-                                    by_cam_tot[ch] += cnt
-                                    if cam_dir.get(ch, "IN") == "IN":
-                                        slot["jumlah_masuk"] += cnt
-                                    else:
-                                        slot["jumlah_keluar"] += cnt
-                                    slot["total"] += cnt
+                                    rmap[ch] = rmap.get(ch, 0) + cnt
                                     if norm_j and norm_j in classes:
                                         classes[norm_j] += cnt
         except HTTPException:
@@ -465,13 +466,48 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
             logger.warning("Custom Data Traffic query error (%s): %s", wl, exc)
             raise HTTPException(status_code=503, detail=f"Gagal memuat Custom Data Traffic {meta['label']}: {exc}") from exc
 
-        rows_out = [buckets[rk] for rk, _ in row_keys]
-        tot_in = sum(r["jumlah_masuk"] for r in rows_out)
-        tot_out = sum(r["jumlah_keluar"] for r in rows_out)
+        # Aggregate per user-defined Titik/Simpang group
+        tot_by_grp = {gm["key"]: {"masuk": 0, "keluar": 0} for gm in group_metas}
+        rows_out: list[dict[str, Any]] = []
+        tot_in = 0
+        tot_out = 0
+        for rk, rl in row_keys:
+            rmap = raw_counts[rk]
+            vals: dict[str, dict[str, int]] = {}
+            r_in = 0
+            r_out = 0
+            for gm in group_metas:
+                v_in = sum(rmap.get(c, 0) for c in gm["in_cctvs"])
+                v_out = sum(rmap.get(c, 0) for c in gm["out_cctvs"])
+                vals[gm["key"]] = {"masuk": v_in, "keluar": v_out}
+                tot_by_grp[gm["key"]]["masuk"] += v_in
+                tot_by_grp[gm["key"]]["keluar"] += v_out
+                r_in += v_in
+                r_out += v_out
+            tot_in += r_in
+            tot_out += r_out
+            rows_out.append({
+                "row_key": rk,
+                "row_label": rl,
+                "values": vals,
+                "jumlah_masuk": r_in,
+                "jumlah_keluar": r_out,
+                "total": r_in + r_out,
+            })
+
         grand = tot_in + tot_out
         denom_c = max(1, sum(classes.values()))
         top_locs = sorted(
-            [{"key": x["key"], "label": x["label"], "direction": x.get("direction", "IN"), "total": by_cam_tot.get(x["key"], 0)} for x in locs],
+            [
+                {
+                    "key": gm["key"],
+                    "label": gm["label"],
+                    "masuk": tot_by_grp[gm["key"]]["masuk"],
+                    "keluar": tot_by_grp[gm["key"]]["keluar"],
+                    "total": tot_by_grp[gm["key"]]["masuk"] + tot_by_grp[gm["key"]]["keluar"],
+                }
+                for gm in group_metas
+            ],
             key=lambda z: z["total"],
             reverse=True,
         )
@@ -484,9 +520,9 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
             "end_date": end_d.isoformat(),
             "granularity": payload.granularity,
             "jenis_kendaraan": jn_filter or "",
-            "locations": locs,
+            "locations": group_metas,
             "rows": rows_out,
-            "totals": {"by_location": by_cam_tot, "jumlah_masuk": tot_in, "jumlah_keluar": tot_out, "total": grand},
+            "totals": {"by_location": tot_by_grp, "jumlah_masuk": tot_in, "jumlah_keluar": tot_out, "total": grand},
             "summary": {
                 "total": grand,
                 "masuk": tot_in,
@@ -510,18 +546,7 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
         }
 
     # --- PEOPLE COUNTING ---
-    buckets_pp: dict[str, dict[str, Any]] = {
-        rk: {
-            "row_key": rk,
-            "row_label": rl,
-            "values": {c: {"pria": 0, "wanita": 0} for c in cam_names},
-            "jumlah_pria": 0,
-            "jumlah_wanita": 0,
-            "total": 0,
-        }
-        for rk, rl in row_keys
-    }
-    by_cam_pp = {c: {"pria": 0, "wanita": 0} for c in cam_names}
+    raw_pp: dict[str, dict[str, dict[str, int]]] = {rk: {} for rk, _ in row_keys}
 
     try:
         with _connect(server, SM_ANALITIK_DB_NAME) as conn:
@@ -564,39 +589,60 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                         for dt_v, hr_v, ch, g_v, tot_v in p_rows:
                             iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                             rk = iso if payload.granularity == "daily" else f"{iso}|{int(hr_v or 0):02d}"
-                            slot = buckets_pp.get(rk)
-                            if not slot or ch not in by_cam_pp:
+                            rmap = raw_pp.get(rk)
+                            if rmap is None:
                                 continue
+                            slot = rmap.setdefault(ch, {"pria": 0, "wanita": 0})
                             cnt = int(tot_v or 0)
                             if g_v in ("1", "male", "pria", "m", "laki-laki"):
-                                slot["values"][ch]["pria"] += cnt
-                                by_cam_pp[ch]["pria"] += cnt
-                                slot["jumlah_pria"] += cnt
+                                slot["pria"] += cnt
                             else:
-                                slot["values"][ch]["wanita"] += cnt
-                                by_cam_pp[ch]["wanita"] += cnt
-                                slot["jumlah_wanita"] += cnt
-                            slot["total"] += cnt
+                                slot["wanita"] += cnt
     except HTTPException:
         raise
     except Exception as exc:
         logger.warning("Custom Data People query error (%s): %s", wl, exc)
         raise HTTPException(status_code=503, detail=f"Gagal memuat Custom Data People {meta['label']}: {exc}") from exc
 
-    rows_out = [buckets_pp[rk] for rk, _ in row_keys]
-    tot_p = sum(r["jumlah_pria"] for r in rows_out)
-    tot_w = sum(r["jumlah_wanita"] for r in rows_out)
+    tot_by_grp_pp = {gm["key"]: {"pria": 0, "wanita": 0} for gm in group_metas}
+    rows_out_pp: list[dict[str, Any]] = []
+    tot_p = 0
+    tot_w = 0
+    for rk, rl in row_keys:
+        rmap = raw_pp[rk]
+        vals_pp: dict[str, dict[str, int]] = {}
+        r_p = 0
+        r_w = 0
+        for gm in group_metas:
+            vp = sum((rmap.get(c) or {}).get("pria", 0) for c in gm["cctvs"])
+            vw = sum((rmap.get(c) or {}).get("wanita", 0) for c in gm["cctvs"])
+            vals_pp[gm["key"]] = {"pria": vp, "wanita": vw}
+            tot_by_grp_pp[gm["key"]]["pria"] += vp
+            tot_by_grp_pp[gm["key"]]["wanita"] += vw
+            r_p += vp
+            r_w += vw
+        tot_p += r_p
+        tot_w += r_w
+        rows_out_pp.append({
+            "row_key": rk,
+            "row_label": rl,
+            "values": vals_pp,
+            "jumlah_pria": r_p,
+            "jumlah_wanita": r_w,
+            "total": r_p + r_w,
+        })
+
     grand_pp = tot_p + tot_w
     top_pp = sorted(
         [
             {
-                "key": x["key"],
-                "label": x["label"],
-                "pria": by_cam_pp[x["key"]]["pria"],
-                "wanita": by_cam_pp[x["key"]]["wanita"],
-                "total": by_cam_pp[x["key"]]["pria"] + by_cam_pp[x["key"]]["wanita"],
+                "key": gm["key"],
+                "label": gm["label"],
+                "pria": tot_by_grp_pp[gm["key"]]["pria"],
+                "wanita": tot_by_grp_pp[gm["key"]]["wanita"],
+                "total": tot_by_grp_pp[gm["key"]]["pria"] + tot_by_grp_pp[gm["key"]]["wanita"],
             }
-            for x in locs
+            for gm in group_metas
         ],
         key=lambda z: z["total"],
         reverse=True,
@@ -610,9 +656,9 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
         "end_date": end_d.isoformat(),
         "granularity": payload.granularity,
         "jenis_kendaraan": "",
-        "locations": locs,
-        "rows": rows_out,
-        "totals": {"by_location": by_cam_pp, "jumlah_pria": tot_p, "jumlah_wanita": tot_w, "total": grand_pp},
+        "locations": group_metas,
+        "rows": rows_out_pp,
+        "totals": {"by_location": tot_by_grp_pp, "jumlah_pria": tot_p, "jumlah_wanita": tot_w, "total": grand_pp},
         "summary": {
             "total": grand_pp,
             "pria": tot_p,
