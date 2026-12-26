@@ -35,6 +35,7 @@ _CCTV_DISK_CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "backda
 _CCTV_CACHE_TTL_SEC = 6 * 3600.0
 
 _WILAYAH_META: dict[str, dict[str, str]] = {
+    "kodal": {"label": "KODAL Korlantas (Nasional)", "server_id": "kodal", "table": "summary_traffic_category"},
     "sc-jogja": {"label": "Smart Province DIY (Jogja)", "server_id": LAPHAR_SERVER_ID, "table": "summary_traffic_categories"},
     "sc-bandung": {"label": "Smart City Bandung (Jawa Barat)", "server_id": "sm_bandung", "table": "summary_traffic_categories"},
     "sc-bali": {"label": "Smart Province Bali", "server_id": "sm_bali", "table": "summary_traffic_category"},
@@ -195,7 +196,7 @@ class CustomGroupIn(BaseModel):
 class CustomPresetIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
     data_type: Literal["traffic", "people"] = "traffic"
-    wilayah: Literal["sc-jogja", "sc-bandung", "sc-bali", "sc-medan", "sc-solo"] = "sc-jogja"
+    wilayah: Literal["kodal", "sc-jogja", "sc-bandung", "sc-bali", "sc-medan", "sc-solo"] = "sc-jogja"
     start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     granularity: Literal["daily", "hourly"] = "daily"
@@ -207,7 +208,7 @@ class CustomPresetIn(BaseModel):
 class CustomQueryIn(BaseModel):
     name: Optional[str] = "LAPORAN CUSTOM DATA"
     data_type: Literal["traffic", "people"] = "traffic"
-    wilayah: Literal["sc-jogja", "sc-bandung", "sc-bali", "sc-medan", "sc-solo"] = "sc-jogja"
+    wilayah: Literal["kodal", "sc-jogja", "sc-bandung", "sc-bali", "sc-medan", "sc-solo"] = "sc-jogja"
     start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     granularity: Literal["daily", "hourly"] = "daily"
@@ -442,107 +443,125 @@ def run_custom_data_query(payload: CustomQueryIn, user: dict = Depends(require_a
                     conn.execute("SET LOCAL statement_timeout = 90000")
 
                     if start_d <= eff_end:
-                        use_legacy_tbl: Optional[str] = None
-                        if wl in ("sc-solo", "sc-bali", "sc-medan") and end_d < datetime.date(2025, 3, 1):
-                            use_legacy_tbl = "tbl_traffic_sm" if start_d < datetime.date(2024, 12, 1) else "tbl_smart_traffic_history"
+                        # 1. PRIORITAS UTAMA: cek dulu dari tabel summary_traffic_* (realtime & modern)
+                        table_name = meta["table"]
+                        dates_with_summary: set[str] = set()
+                        if start_d == eff_end:
+                            s_id, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                        else:
+                            s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                            _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                            probe_d = eff_end
+                            while e_id is None and probe_d > start_d:
+                                probe_d -= datetime.timedelta(days=1)
+                                _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
-                        if use_legacy_tbl:
-                            is_hr = payload.granularity == "hourly"
-                            hr_sel = "EXTRACT(HOUR FROM jam)::int AS hr" if is_hr else "0 AS hr"
-                            hr_grp = ", EXTRACT(HOUR FROM jam)::int" if is_hr else ""
+                        is_hr = payload.granularity == "hourly"
+                        if s_id is not None and e_id is not None:
+                            pad = 80000
+                            hr_sel = (
+                                "COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0) AS hr"
+                                if is_hr
+                                else "0 AS hr"
+                            )
+                            hr_grp = (
+                                ", COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0)"
+                                if is_hr
+                                else ""
+                            )
                             rows_db = conn.execute(
                                 f"""
                                 SELECT
-                                    tanggal,
+                                    s.ctddate,
                                     {hr_sel},
-                                    nama_cctv,
-                                    SUM(COALESCE(motor, 0)) AS mot,
-                                    SUM(COALESCE(minibus, 0)) AS mob,
-                                    SUM(COALESCE(bus, 0)) AS bus,
-                                    SUM(COALESCE(truck, 0)) AS trk,
-                                    SUM(COALESCE(total, 0)) AS tot
-                                FROM public.{use_legacy_tbl}
-                                WHERE tanggal BETWEEN %s AND %s
-                                  AND nama_cctv = ANY(%s)
-                                GROUP BY tanggal{hr_grp}, nama_cctv
+                                    s.channel_name,
+                                    COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
+                                    SUM(COALESCE(s.jml, 0)) AS tot
+                                FROM public.{table_name} s
+                                LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
+                                LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                                WHERE s.rowid BETWEEN %s AND %s
+                                  AND s.ctddate BETWEEN %s AND %s
+                                  AND s.channel_name = ANY(%s)
+                                GROUP BY s.ctddate{hr_grp}, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
                                 """,
-                                (start_d, eff_end, cam_names),
+                                (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
                             ).fetchall()
-                            for dt_v, hr_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in rows_db:
+                            for dt_v, hr_v, ch, jn_raw, tot_v in rows_db:
                                 iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                                 rk = iso if payload.granularity == "daily" else f"{iso}|{int(hr_v or 0):02d}"
                                 rmap = raw_counts.get(rk)
                                 if rmap is None:
                                     continue
-                                m_i = int(float(mot_v or 0))
-                                c_i = int(float(mob_v or 0))
-                                b_i = int(float(bus_v or 0))
-                                t_i = int(float(trk_v or 0))
-                                jmap = {"SEPEDA MOTOR": m_i, "MOBIL PENUMPANG": c_i, "BUS": b_i, "MOBIL BARANG": t_i}
-                                if jn_filter:
-                                    cnt = jmap.get(jn_filter, 0)
-                                    classes[jn_filter] += cnt
-                                else:
-                                    cnt = int(float(tot_v or 0)) or (m_i + c_i + b_i + t_i)
-                                    for jk, jv in jmap.items():
-                                        classes[jk] += jv
+                                norm_j = _normalize_jenis_kendaraan(jn_raw)
+                                if jn_filter and norm_j != jn_filter:
+                                    continue
+                                cnt = int(tot_v or 0)
+                                if cnt > 0:
+                                    dates_with_summary.add(iso)
                                 rmap[ch] = rmap.get(ch, 0) + cnt
-                        else:
-                            table_name = meta["table"]
-                            if start_d == eff_end:
-                                s_id, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
-                            else:
-                                s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
-                                _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                                probe_d = eff_end
-                                while e_id is None and probe_d > start_d:
-                                    probe_d -= datetime.timedelta(days=1)
-                                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+                                if norm_j and norm_j in classes:
+                                    classes[norm_j] += cnt
 
-                            if s_id is not None and e_id is not None:
-                                pad = 80000
-                                is_hr = payload.granularity == "hourly"
-                                hr_sel = (
-                                    "COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0) AS hr"
-                                    if is_hr
-                                    else "0 AS hr"
-                                )
-                                hr_grp = (
-                                    ", COALESCE(NULLIF(split_part(s.ctdtime::text, ':', 1), '')::int, 0)"
-                                    if is_hr
-                                    else ""
-                                )
-                                rows_db = conn.execute(
+                        # 2. FALLBACK HISTORIS (logic sama dengan tab History Nataru):
+                        # Untuk tanggal < hari ini yang belum punya data di summary_traffic_*, cek tbl_smart_traffic_history & tbl_traffic_sm
+                        missing_hist_dates = [
+                            d for d in days_list
+                            if d < today_d and d.isoformat() not in dates_with_summary
+                        ]
+                        if missing_hist_dates and wl in ("sc-solo", "sc-bali", "sc-medan"):
+                            hr_sel_h = "EXTRACT(HOUR FROM jam)::int AS hr" if is_hr else "0 AS hr"
+                            hr_grp_h = ", EXTRACT(HOUR FROM jam)::int" if is_hr else ""
+                            for leg_tbl, date_subset in (
+                                ("tbl_smart_traffic_history", [d for d in missing_hist_dates if d >= datetime.date(2024, 12, 1)]),
+                                ("tbl_traffic_sm", [d for d in missing_hist_dates if d < datetime.date(2024, 12, 1)]),
+                            ):
+                                if not date_subset:
+                                    continue
+                                has_leg = conn.execute("SELECT to_regclass(%s)", (f"public.{leg_tbl}",)).fetchone()[0]
+                                if not has_leg:
+                                    continue
+                                d_min, d_max = min(date_subset), max(date_subset)
+                                allowed_iso = {d.isoformat() for d in date_subset}
+                                rows_h = conn.execute(
                                     f"""
                                     SELECT
-                                        s.ctddate,
-                                        {hr_sel},
-                                        s.channel_name,
-                                        COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
-                                        SUM(COALESCE(s.jml, 0)) AS tot
-                                    FROM public.{table_name} s
-                                    LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
-                                    LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
-                                    WHERE s.rowid BETWEEN %s AND %s
-                                      AND s.ctddate BETWEEN %s AND %s
-                                      AND s.channel_name = ANY(%s)
-                                    GROUP BY s.ctddate{hr_grp}, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                                        tanggal,
+                                        {hr_sel_h},
+                                        nama_cctv,
+                                        SUM(COALESCE(motor, 0)) AS mot,
+                                        SUM(COALESCE(minibus, 0)) AS mob,
+                                        SUM(COALESCE(bus, 0)) AS bus,
+                                        SUM(COALESCE(truck, 0)) AS trk,
+                                        SUM(COALESCE(total, 0)) AS tot
+                                    FROM public.{leg_tbl}
+                                    WHERE tanggal BETWEEN %s AND %s
+                                      AND nama_cctv = ANY(%s)
+                                    GROUP BY tanggal{hr_grp_h}, nama_cctv
                                     """,
-                                    (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                                    (d_min, d_max, cam_names),
                                 ).fetchall()
-                                for dt_v, hr_v, ch, jn_raw, tot_v in rows_db:
+                                for dt_v, hr_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in rows_h:
                                     iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                    if iso not in allowed_iso:
+                                        continue
                                     rk = iso if payload.granularity == "daily" else f"{iso}|{int(hr_v or 0):02d}"
                                     rmap = raw_counts.get(rk)
                                     if rmap is None:
                                         continue
-                                    norm_j = _normalize_jenis_kendaraan(jn_raw)
-                                    if jn_filter and norm_j != jn_filter:
-                                        continue
-                                    cnt = int(tot_v or 0)
+                                    m_i = int(float(mot_v or 0))
+                                    c_i = int(float(mob_v or 0))
+                                    b_i = int(float(bus_v or 0))
+                                    t_i = int(float(trk_v or 0))
+                                    jmap = {"SEPEDA MOTOR": m_i, "MOBIL PENUMPANG": c_i, "BUS": b_i, "MOBIL BARANG": t_i}
+                                    if jn_filter:
+                                        cnt = jmap.get(jn_filter, 0)
+                                        classes[jn_filter] += cnt
+                                    else:
+                                        cnt = int(float(tot_v or 0)) or (m_i + c_i + b_i + t_i)
+                                        for jk, jv in jmap.items():
+                                            classes[jk] += jv
                                     rmap[ch] = rmap.get(ch, 0) + cnt
-                                    if norm_j and norm_j in classes:
-                                        classes[norm_j] += cnt
         except HTTPException:
             raise
         except Exception as exc:
