@@ -3719,26 +3719,38 @@ _REGION_NATARU_SPECS: dict[str, dict[str, Any]] = {
 }
 
 
+_REGION_NATARU_PERIODS: dict[str, dict[str, Any]] = {
+    "2024-2025": {
+        "key": "2024-2025",
+        "label": "OPERASI LILIN 2024",
+        "start_date": datetime.date(2024, 12, 28),
+        "end_date": datetime.date(2025, 1, 9),
+    },
+    **_BANDUNG_NATARU_PERIODS,
+}
+
+
 @router.get("/history-nataru-region")
 def get_history_nataru_region(
     wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, sc-bali, atau sc-bandung"),
-    periode: str = Query(default="2025-2026", description="Periode: 2025-2026 atau 2026-2027"),
+    periode: str = Query(default="2025-2026", description="Periode: 2024-2025, 2025-2026, atau 2026-2027"),
 ):
-    """Agregasi harian Traffic & People Counting 2025-2026/2026-2027 dengan persistent backdate cache untuk Solo, Medan, Bali, Bandung."""
+    """Agregasi harian Traffic & People Counting 2024-2025/2025-2026/2026-2027 dengan persistent backdate cache untuk Solo, Medan, Bali, Bandung."""
     wl = (wilayah or "").strip().lower()
     if wl in ("sc-bandung", "bandung"):
         return get_history_nataru_bandung(periode=periode)
     if wl not in _REGION_NATARU_SPECS:
         raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}. Gunakan sc-solo, sc-medan, sc-bali, atau sc-bandung.")
     pk = (periode or "2025-2026").strip()
-    if pk not in _BANDUNG_NATARU_PERIODS:
-        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2025-2026 atau 2026-2027.")
+    if pk not in _REGION_NATARU_PERIODS:
+        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2024-2025, 2025-2026, atau 2026-2027.")
 
     reg_cfg = _REGION_NATARU_SPECS[wl]
-    p_cfg = _BANDUNG_NATARU_PERIODS[pk]
+    p_cfg = _REGION_NATARU_PERIODS[pk]
     start_d: datetime.date = p_cfg["start_date"]
     end_d: datetime.date = p_cfg["end_date"]
-    table_name: str = reg_cfg["tables"][pk]
+    use_history_table = (pk == "2024-2025")
+    table_name: str = "tbl_smart_traffic_history" if use_history_table else reg_cfg["tables"][pk]
     today_d = datetime.date.today()
     is_backdate = end_d < today_d
 
@@ -3779,50 +3791,88 @@ def get_history_nataru_region(
                 with conn.transaction():
                     conn.execute("SET LOCAL TRANSACTION READ ONLY")
                     conn.execute("SET LOCAL statement_timeout = 90000")
-
-                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
                     eff_end = min(end_d, today_d)
-                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                    probe_d = eff_end
-                    while e_id is None and probe_d > start_d:
-                        probe_d -= datetime.timedelta(days=1)
-                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
-                    if s_id is not None and e_id is not None and cam_names:
-                        pad = 80000
-                        t_rows = conn.execute(
-                            f"""
+                    if use_history_table and cam_names:
+                        h_rows = conn.execute(
+                            """
                             SELECT
-                                s.ctddate,
-                                s.channel_name,
-                                COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
-                                SUM(COALESCE(s.jml, 0)) AS tot
-                            FROM public.{table_name} s
-                            LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
-                            LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
-                            WHERE s.rowid BETWEEN %s AND %s
-                              AND s.ctddate BETWEEN %s AND %s
-                              AND s.channel_name = ANY(%s)
-                            GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                                tanggal,
+                                nama_cctv,
+                                SUM(COALESCE(motor, 0)) AS mot,
+                                SUM(COALESCE(minibus, 0)) AS mob,
+                                SUM(COALESCE(bus, 0)) AS bus,
+                                SUM(COALESCE(truck, 0)) AS trk,
+                                SUM(COALESCE(total, 0)) AS tot
+                            FROM public.tbl_smart_traffic_history
+                            WHERE tanggal BETWEEN %s AND %s
+                              AND nama_cctv = ANY(%s)
+                            GROUP BY tanggal, nama_cctv
                             """,
-                            (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                            (start_d, eff_end, cam_names),
                         ).fetchall()
-                        for dt_v, ch, jn, tot_v in t_rows:
+                        for dt_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in h_rows:
                             iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
                             slot = tr_by_day.get(iso)
                             if not slot:
                                 continue
-                            cnt = int(tot_v or 0)
+                            mot_i = int(float(mot_v or 0))
+                            mob_i = int(float(mob_v or 0))
+                            bus_i = int(float(bus_v or 0))
+                            trk_i = int(float(trk_v or 0))
+                            cnt = int(float(tot_v or 0)) or (mot_i + mob_i + bus_i + trk_i)
                             if cam_dir.get(ch, "IN") == "IN":
                                 slot["jumlah_masuk"] += cnt
                             else:
                                 slot["jumlah_keluar"] += cnt
                             slot["values"][ch] = slot["values"].get(ch, 0) + cnt
-                            ju = str(jn or "").upper()
-                            if ju in slot["by_jenis"]:
-                                slot["by_jenis"][ju] += cnt
-                                cam_j = slot["by_cam_jenis"].setdefault(ch, {})
-                                cam_j[ju] = cam_j.get(ju, 0) + cnt
+                            slot["by_jenis"]["SEPEDA MOTOR"] += mot_i
+                            slot["by_jenis"]["MOBIL PENUMPANG"] += mob_i
+                            slot["by_jenis"]["BUS"] += bus_i
+                            slot["by_jenis"]["MOBIL BARANG"] += trk_i
+                    else:
+                        s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                        probe_d = eff_end
+                        while e_id is None and probe_d > start_d:
+                            probe_d -= datetime.timedelta(days=1)
+                            _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+
+                        if s_id is not None and e_id is not None and cam_names:
+                            pad = 80000
+                            t_rows = conn.execute(
+                                f"""
+                                SELECT
+                                    s.ctddate,
+                                    s.channel_name,
+                                    COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
+                                    SUM(COALESCE(s.jml, 0)) AS tot
+                                FROM public.{table_name} s
+                                LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
+                                LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                                WHERE s.rowid BETWEEN %s AND %s
+                                  AND s.ctddate BETWEEN %s AND %s
+                                  AND s.channel_name = ANY(%s)
+                                GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                                """,
+                                (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                            ).fetchall()
+                            for dt_v, ch, jn, tot_v in t_rows:
+                                iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                slot = tr_by_day.get(iso)
+                                if not slot:
+                                    continue
+                                cnt = int(tot_v or 0)
+                                if cam_dir.get(ch, "IN") == "IN":
+                                    slot["jumlah_masuk"] += cnt
+                                else:
+                                    slot["jumlah_keluar"] += cnt
+                                slot["values"][ch] = slot["values"].get(ch, 0) + cnt
+                                ju = str(jn or "").upper()
+                                if ju in slot["by_jenis"]:
+                                    slot["by_jenis"][ju] += cnt
+                                    cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                                    cam_j[ju] = cam_j.get(ju, 0) + cnt
 
                     if pp_names:
                         ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
