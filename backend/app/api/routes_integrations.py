@@ -762,7 +762,7 @@ def get_history_nataru_jogja(
         cache_key,
         is_backdate=period_cfg["end_date"] < datetime.date.today(),
         compute_fn=lambda: _compute_history_nataru_jogja(period_key, period_cfg, jenis_filter),
-        live_ttl_sec=180.0,
+        live_ttl_sec=0.0,
     )
 
 
@@ -1031,7 +1031,7 @@ def get_history_nataru_jogja_people(
         cache_key,
         is_backdate=period_cfg["end_date"] < datetime.date.today(),
         compute_fn=lambda: _compute_history_nataru_jogja_people(period_key, period_cfg),
-        live_ttl_sec=180.0,
+        live_ttl_sec=0.0,
     )
 
 
@@ -3450,7 +3450,7 @@ def get_history_nataru_bandung(
             key=f"{pk}_day_{today_d.isoformat()}",
             is_backdate=False,
             compute_fn=lambda: _compute(today_d, today_d),
-            live_ttl_sec=180.0,
+            live_ttl_sec=0.0,
         )
         return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
 
@@ -3459,7 +3459,7 @@ def get_history_nataru_bandung(
         key=pk,
         is_backdate=is_backdate,
         compute_fn=lambda: _compute(start_d, end_d),
-        live_ttl_sec=180.0,
+        live_ttl_sec=0.0,
     )
 
 
@@ -4080,7 +4080,7 @@ def get_history_nataru_region(
             key=f"{pk}_day_{today_d.isoformat()}_v2",
             is_backdate=False,
             compute_fn=lambda: _compute(today_d, today_d),
-            live_ttl_sec=180.0,
+            live_ttl_sec=0.0,
         )
         return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
 
@@ -4089,7 +4089,7 @@ def get_history_nataru_region(
         key=f"{pk}_v2",
         is_backdate=is_backdate,
         compute_fn=lambda: _compute(start_d, end_d),
-        live_ttl_sec=180.0,
+        live_ttl_sec=0.0,
     )
 
 

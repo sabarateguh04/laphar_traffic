@@ -62,12 +62,15 @@ const _HISTORY_MEM_CACHE = new Map();
 const _HISTORY_INFLIGHT = new Map();
 
 function _cachedHistoryGet(url, periode, { force = false } = {}) {
-  const isBackdate = periode && periode !== "2026-2027";
-  const ttlMs = isBackdate ? 24 * 60 * 60 * 1000 : 60 * 1000;
+  const isBackdate = Boolean(periode && periode !== "2026-2027");
+  // Periode 2026-2027 (live) TIDAK di-cache di browser agar selalu realtime saat dibuka / refresh
+  if (!isBackdate) {
+    return request(url);
+  }
   const now = Date.now();
   if (!force) {
     const hit = _HISTORY_MEM_CACHE.get(url);
-    if (hit && now - hit.ts < ttlMs) {
+    if (hit && now - hit.ts < 24 * 60 * 60 * 1000) {
       return Promise.resolve(hit.data);
     }
     const inflight = _HISTORY_INFLIGHT.get(url);
