@@ -3265,163 +3265,164 @@ def get_history_nataru_bandung(
     if pk not in _BANDUNG_NATARU_PERIODS:
         raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2025-2026 atau 2026-2027.")
 
-    now_ts = time.time()
-    cached = _BANDUNG_NATARU_CACHE.get(pk)
-    ttl = 3600.0 if pk == "2025-2026" else 180.0
-    if cached and (now_ts - cached[0]) < ttl:
-        return cached[1]
-
     cfg = _BANDUNG_NATARU_PERIODS[pk]
     start_d: datetime.date = cfg["start_date"]
     end_d: datetime.date = cfg["end_date"]
     table_name: str = cfg["table"]
-    server = _find_server("sm_bandung")
     today_d = datetime.date.today()
+    is_backdate = end_d < today_d
 
-    cam_dir = {cam: d for _, cam, d in _BANDUNG_TRAFFIC_SPECS}
-    cam_names = [cam for _, cam, _ in _BANDUNG_TRAFFIC_SPECS]
-    pp_names = [cam for _, cam in _BANDUNG_PEOPLE_CAMS]
+    def _compute() -> dict[str, Any]:
+        server = _find_server("sm_bandung")
+        cam_dir = {cam: d for _, cam, d in _BANDUNG_TRAFFIC_SPECS}
+        cam_names = [cam for _, cam, _ in _BANDUNG_TRAFFIC_SPECS]
+        pp_names = [cam for _, cam in _BANDUNG_PEOPLE_CAMS]
 
-    # Build date slots
-    days_list: list[datetime.date] = []
-    cur = start_d
-    while cur <= end_d:
-        days_list.append(cur)
-        cur += datetime.timedelta(days=1)
+        days_list: list[datetime.date] = []
+        cur = start_d
+        while cur <= end_d:
+            days_list.append(cur)
+            cur += datetime.timedelta(days=1)
 
-    tr_by_day: dict[str, dict[str, Any]] = {
-        d.isoformat(): {
-            "date": d.isoformat(),
-            "jumlah_masuk": 0,
-            "jumlah_keluar": 0,
-            "values": {},
-            "by_jenis": {j: 0 for j in _BANDUNG_JENIS_OPTIONS},
-            "by_cam_jenis": {},
+        tr_by_day: dict[str, dict[str, Any]] = {
+            d.isoformat(): {
+                "date": d.isoformat(),
+                "jumlah_masuk": 0,
+                "jumlah_keluar": 0,
+                "values": {},
+                "by_jenis": {j: 0 for j in _BANDUNG_JENIS_OPTIONS},
+                "by_cam_jenis": {},
+            }
+            for d in days_list
         }
-        for d in days_list
-    }
-    pp_by_day: dict[str, dict[str, Any]] = {
-        d.isoformat(): {"date": d.isoformat(), "jumlah_pria": 0, "jumlah_wanita": 0, "by_cam": {}}
-        for d in days_list
-    }
-    pp_hourly_sum = [0] * 24
+        pp_by_day: dict[str, dict[str, Any]] = {
+            d.isoformat(): {"date": d.isoformat(), "jumlah_pria": 0, "jumlah_wanita": 0, "by_cam": {}}
+            for d in days_list
+        }
+        pp_hourly_sum = [0] * 24
 
-    started = time.perf_counter()
-    try:
-        with _connect(server, SM_ANALITIK_DB_NAME) as conn:
-            with conn.transaction():
-                conn.execute("SET LOCAL TRANSACTION READ ONLY")
-                conn.execute("SET LOCAL statement_timeout = 45000")
+        started = time.perf_counter()
+        try:
+            with _connect(server, SM_ANALITIK_DB_NAME) as conn:
+                with conn.transaction():
+                    conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                    conn.execute("SET LOCAL statement_timeout = 90000")
 
-                # 1. Traffic aggregated by (ctddate, channel_name, jenis_kendaraan) using rowid bounds
-                s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
-                eff_end = min(end_d, today_d)
-                _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
-                probe_d = eff_end
-                while e_id is None and probe_d > start_d:
-                    probe_d -= datetime.timedelta(days=1)
-                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+                    # 1. Traffic aggregated by (ctddate, channel_name, jenis_kendaraan) using rowid bounds
+                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                    eff_end = min(end_d, today_d)
+                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                    probe_d = eff_end
+                    while e_id is None and probe_d > start_d:
+                        probe_d -= datetime.timedelta(days=1)
+                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
-                if s_id is not None and e_id is not None:
-                    pad = 80000
-                    t_rows = conn.execute(
-                        f"""
-                        SELECT
-                            s.ctddate,
-                            s.channel_name,
-                            COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
-                            SUM(COALESCE(s.jml, 0)) AS tot
-                        FROM public.{table_name} s
-                        LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
-                        LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
-                        WHERE s.rowid BETWEEN %s AND %s
-                          AND s.ctddate BETWEEN %s AND %s
-                          AND s.channel_name = ANY(%s)
-                        GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
-                        """,
-                        (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
-                    ).fetchall()
-                    for dt_v, ch, jn, tot_v in t_rows:
-                        iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
-                        slot = tr_by_day.get(iso)
-                        if not slot:
-                            continue
-                        cnt = int(tot_v or 0)
-                        direction = cam_dir.get(ch, "IN")
-                        if direction == "IN":
-                            slot["jumlah_masuk"] += cnt
-                        else:
-                            slot["jumlah_keluar"] += cnt
-                        slot["values"][ch] = slot["values"].get(ch, 0) + cnt
-                        ju = str(jn or "").upper()
-                        if ju in slot["by_jenis"]:
-                            slot["by_jenis"][ju] += cnt
-                            cam_j = slot["by_cam_jenis"].setdefault(ch, {})
-                            cam_j[ju] = cam_j.get(ju, 0) + cnt
+                    if s_id is not None and e_id is not None:
+                        pad = 80000
+                        t_rows = conn.execute(
+                            f"""
+                            SELECT
+                                s.ctddate,
+                                s.channel_name,
+                                COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
+                                SUM(COALESCE(s.jml, 0)) AS tot
+                            FROM public.{table_name} s
+                            LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
+                            LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                            WHERE s.rowid BETWEEN %s AND %s
+                              AND s.ctddate BETWEEN %s AND %s
+                              AND s.channel_name = ANY(%s)
+                            GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                            """,
+                            (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                        ).fetchall()
+                        for dt_v, ch, jn, tot_v in t_rows:
+                            iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                            slot = tr_by_day.get(iso)
+                            if not slot:
+                                continue
+                            cnt = int(tot_v or 0)
+                            direction = cam_dir.get(ch, "IN")
+                            if direction == "IN":
+                                slot["jumlah_masuk"] += cnt
+                            else:
+                                slot["jumlah_keluar"] += cnt
+                            slot["values"][ch] = slot["values"].get(ch, 0) + cnt
+                            ju = str(jn or "").upper()
+                            if ju in slot["by_jenis"]:
+                                slot["by_jenis"][ju] += cnt
+                                cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                                cam_j[ju] = cam_j.get(ju, 0) + cnt
 
-                # 2. People Counting aggregated by (ctddate, channel_name, hour, gender) from summary_human_body
-                ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
-                _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
-                probe_p = eff_end
-                while pe_id is None and probe_p > start_d:
-                    probe_p -= datetime.timedelta(days=1)
-                    _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
+                    # 2. People Counting aggregated by (ctddate, channel_name, hour, gender) from summary_human_body
+                    ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
+                    _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
+                    probe_p = eff_end
+                    while pe_id is None and probe_p > start_d:
+                        probe_p -= datetime.timedelta(days=1)
+                        _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
 
-                if ps_id is not None and pe_id is not None:
-                    pad = 80000
-                    p_rows = conn.execute(
-                        """
-                        SELECT
-                            ctddate,
-                            channel_name,
-                            COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0) AS hr,
-                            LOWER(COALESCE(gender::text, '')) AS g,
-                            SUM(COALESCE(jml, 0)) AS tot
-                        FROM public.summary_human_body
-                        WHERE rowid BETWEEN %s AND %s
-                          AND ctddate BETWEEN %s AND %s
-                          AND channel_name = ANY(%s)
-                        GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
-                        """,
-                        (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
-                    ).fetchall()
-                    for dt_v, ch, hr_v, g_v, tot_v in p_rows:
-                        iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
-                        slot = pp_by_day.get(iso)
-                        if not slot:
-                            continue
-                        cnt = int(tot_v or 0)
-                        cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
-                        if g_v in ("1", "male", "pria", "m", "laki-laki"):
-                            slot["jumlah_pria"] += cnt
-                            cam_slot["pria"] += cnt
-                        else:
-                            slot["jumlah_wanita"] += cnt
-                            cam_slot["wanita"] += cnt
-                        h_int = int(hr_v or 0)
-                        if 0 <= h_int < 24 and iso < today_d.isoformat():
-                            pp_hourly_sum[h_int] += cnt
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.warning("History Nataru Bandung error (%s): %s", pk, exc)
-        raise HTTPException(status_code=503, detail=f"Gagal memuat history Nataru Bandung: {exc}") from exc
+                    if ps_id is not None and pe_id is not None:
+                        pad = 80000
+                        p_rows = conn.execute(
+                            """
+                            SELECT
+                                ctddate,
+                                channel_name,
+                                COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0) AS hr,
+                                LOWER(COALESCE(gender::text, '')) AS g,
+                                SUM(COALESCE(jml, 0)) AS tot
+                            FROM public.summary_human_body
+                            WHERE rowid BETWEEN %s AND %s
+                              AND ctddate BETWEEN %s AND %s
+                              AND channel_name = ANY(%s)
+                            GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
+                            """,
+                            (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
+                        ).fetchall()
+                        for dt_v, ch, hr_v, g_v, tot_v in p_rows:
+                            iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                            slot = pp_by_day.get(iso)
+                            if not slot:
+                                continue
+                            cnt = int(tot_v or 0)
+                            cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
+                            if g_v in ("1", "male", "pria", "m", "laki-laki"):
+                                slot["jumlah_pria"] += cnt
+                                cam_slot["pria"] += cnt
+                            else:
+                                slot["jumlah_wanita"] += cnt
+                                cam_slot["wanita"] += cnt
+                            h_int = int(hr_v or 0)
+                            if 0 <= h_int < 24 and iso < today_d.isoformat():
+                                pp_hourly_sum[h_int] += cnt
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("History Nataru Bandung error (%s): %s", pk, exc)
+            raise HTTPException(status_code=503, detail=f"Gagal memuat history Nataru Bandung: {exc}") from exc
 
-    result = {
-        "wilayah": "sc-bandung",
-        "periode": pk,
-        "periode_label": cfg["label"],
-        "start_date": start_d.isoformat(),
-        "end_date": end_d.isoformat(),
-        "locations": [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in _BANDUNG_TRAFFIC_SPECS],
-        "people_locations": [{"key": cam, "label": lbl} for lbl, cam in _BANDUNG_PEOPLE_CAMS],
-        "rows": [tr_by_day[d.isoformat()] for d in days_list],
-        "people_rows": [pp_by_day[d.isoformat()] for d in days_list],
-        "people_hourly_sum": pp_hourly_sum,
-        "latency_ms": round((time.perf_counter() - started) * 1000),
-    }
-    _BANDUNG_NATARU_CACHE[pk] = (now_ts, result)
-    return result
+        return {
+            "wilayah": "sc-bandung",
+            "periode": pk,
+            "periode_label": cfg["label"],
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "locations": [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in _BANDUNG_TRAFFIC_SPECS],
+            "people_locations": [{"key": cam, "label": lbl} for lbl, cam in _BANDUNG_PEOPLE_CAMS],
+            "rows": [tr_by_day[d.isoformat()] for d in days_list],
+            "people_rows": [pp_by_day[d.isoformat()] for d in days_list],
+            "people_hourly_sum": pp_hourly_sum,
+            "latency_ms": round((time.perf_counter() - started) * 1000),
+        }
+
+    return _cached_fetch(
+        namespace="history_nataru_bandung",
+        key=pk,
+        is_backdate=is_backdate,
+        compute_fn=_compute,
+        live_ttl_sec=180.0,
+    )
 
 
 @router.get("/history-nataru-bandung/table")
