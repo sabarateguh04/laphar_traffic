@@ -3768,6 +3768,15 @@ _REGION_NATARU_SPECS: dict[str, dict[str, Any]] = {
             ("Bandara Ngurah Rai (OUT)", "CTV204 KORLAN BANDARA NGURAH RAI", "OUT"),
             ("Lippo Mall Kuta (OUT)", "CTV23 KORLAN LIPPO MALL KUTA", "OUT"),
         ],
+        "extra_traffic_servers": [
+            {
+                "server_id": "kodal",
+                "table": "summary_traffic_category",
+                "traffic": [
+                    ("Gilimanuk / Ketapang (OUT)", "CTV019 KORLAN JATIM PELABUHAN KETAPANG", "OUT"),
+                ],
+            }
+        ],
         "people": [
             ("Jembrana Gilimanuk", "CTV15 SMARTCITY JEMBRANA GILIMANUK"),
             ("Karangasem Padang Bai", "CTV16 SMARTCITY KARANGASEM PADANG BAI"),
@@ -3814,7 +3823,7 @@ _REGION_TRAFFIC_PAIRS: dict[str, list[dict[str, Any]]] = {
         {"key": "raja_ah_nasution", "label": "RAJA AH. NASUTION", "in_nama": "", "out_nama": "CTV192 DSHB VID SIMP RAJA AH NASUTION"},
     ],
     "sc-bali": [
-        {"key": "gilimanuk", "label": "GILIMANUK PELABUHAN", "in_nama": "CTV18 KORLAN GILIMANUK PELABUHAN", "out_nama": ""},
+        {"key": "gilimanuk", "label": "GILIMANUK PELABUHAN", "in_nama": "CTV18 KORLAN GILIMANUK PELABUHAN", "out_nama": "CTV019 KORLAN JATIM PELABUHAN KETAPANG"},
         {"key": "yeh_leh", "label": "REST AREA YEH LEH", "in_nama": "CTV130 ATMS JBR REST AREA YEH LEH", "out_nama": ""},
         {"key": "selabih", "label": "REST AREA SELABIH", "in_nama": "", "out_nama": "CTV131 ATMS TBN REST AREA SELABIH"},
         {"key": "mengwi", "label": "BADUNG MENGWI", "in_nama": "CTV13 SMARTCITY BADUNG MENGWI", "out_nama": ""},
@@ -4072,11 +4081,129 @@ def get_history_nataru_region(
                                     cam_slot["wanita"] += wi
                             except Exception:
                                 pass
+
+            # Tarik CCTV lintas server (mis. Ketapang OUT untuk Bali dari server KODAL)
+            extra_servers = reg_cfg.get("extra_traffic_servers") or []
+            for ex_cfg in extra_servers:
+                ex_tr_specs = ex_cfg.get("traffic") or []
+                if not ex_tr_specs:
+                    continue
+                ex_cam_dir = {cam: d for _, cam, d in ex_tr_specs}
+                ex_cam_names = [cam for _, cam, _ in ex_tr_specs]
+                try:
+                    ex_server = _find_server(ex_cfg["server_id"])
+                    ex_tbl = ex_cfg.get("table", "summary_traffic_category")
+                    with _connect(ex_server, SM_ANALITIK_DB_NAME) as ex_conn:
+                        with ex_conn.transaction():
+                            ex_conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                            ex_conn.execute("SET LOCAL statement_timeout = 90000")
+                            eff_end = min(q_end, today_d)
+                            ex_found = 0
+
+                            if backdate_legacy_table:
+                                has_leg = ex_conn.execute(
+                                    "SELECT to_regclass(%s)", (f"public.{backdate_legacy_table}",)
+                                ).fetchone()[0]
+                                if has_leg:
+                                    h_rows = ex_conn.execute(
+                                        f"""
+                                        SELECT
+                                            tanggal,
+                                            nama_cctv,
+                                            SUM(COALESCE(motor, 0)) AS mot,
+                                            SUM(COALESCE(minibus, 0)) AS mob,
+                                            SUM(COALESCE(bus, 0)) AS bus,
+                                            SUM(COALESCE(truck, 0)) AS trk,
+                                            SUM(COALESCE(total, 0)) AS tot
+                                        FROM public.{backdate_legacy_table}
+                                        WHERE tanggal BETWEEN %s AND %s
+                                          AND nama_cctv = ANY(%s)
+                                        GROUP BY tanggal, nama_cctv
+                                        """,
+                                        (q_start, eff_end, ex_cam_names),
+                                    ).fetchall()
+                                    for dt_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in h_rows:
+                                        iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                        slot = tr_by_day.get(iso)
+                                        if not slot:
+                                            continue
+                                        mot_i = int(float(mot_v or 0))
+                                        mob_i = int(float(mob_v or 0))
+                                        bus_i = int(float(bus_v or 0))
+                                        trk_i = int(float(trk_v or 0))
+                                        cnt = int(float(tot_v or 0)) or (mot_i + mob_i + bus_i + trk_i)
+                                        ex_found += cnt
+                                        if ex_cam_dir.get(ch, "OUT") == "IN":
+                                            slot["jumlah_masuk"] += cnt
+                                        else:
+                                            slot["jumlah_keluar"] += cnt
+                                        slot["values"][ch] = slot["values"].get(ch, 0) + cnt
+                                        slot["by_jenis"]["SEPEDA MOTOR"] += mot_i
+                                        slot["by_jenis"]["MOBIL PENUMPANG"] += mob_i
+                                        slot["by_jenis"]["BUS"] += bus_i
+                                        slot["by_jenis"]["MOBIL BARANG"] += trk_i
+                                        cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                                        cam_j["SEPEDA MOTOR"] = cam_j.get("SEPEDA MOTOR", 0) + mot_i
+                                        cam_j["MOBIL PENUMPANG"] = cam_j.get("MOBIL PENUMPANG", 0) + mob_i
+                                        cam_j["BUS"] = cam_j.get("BUS", 0) + bus_i
+                                        cam_j["MOBIL BARANG"] = cam_j.get("MOBIL BARANG", 0) + trk_i
+
+                            if ex_found == 0:
+                                if q_start == eff_end:
+                                    xs_id, xe_id = _find_table_rowid_bounds(ex_conn, ex_server["id"], SM_ANALITIK_DB_NAME, ex_tbl, q_start)
+                                else:
+                                    xs_id, _ = _find_table_rowid_bounds(ex_conn, ex_server["id"], SM_ANALITIK_DB_NAME, ex_tbl, q_start)
+                                    _, xe_id = _find_table_rowid_bounds(ex_conn, ex_server["id"], SM_ANALITIK_DB_NAME, ex_tbl, eff_end)
+                                    probe_x = eff_end
+                                    while xe_id is None and probe_x > q_start:
+                                        probe_x -= datetime.timedelta(days=1)
+                                        _, xe_id = _find_table_rowid_bounds(ex_conn, ex_server["id"], SM_ANALITIK_DB_NAME, ex_tbl, probe_x)
+                                if xs_id is not None and xe_id is not None:
+                                    x_pad = 300000
+                                    x_rows = ex_conn.execute(
+                                        f"""
+                                        SELECT
+                                            s.ctddate,
+                                            s.channel_name,
+                                            COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
+                                            SUM(COALESCE(s.jml, 0)) AS tot
+                                        FROM public.{ex_tbl} s
+                                        LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
+                                        LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                                        WHERE s.rowid BETWEEN %s AND %s
+                                          AND s.ctddate BETWEEN %s AND %s
+                                          AND s.channel_name = ANY(%s)
+                                        GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                                        """,
+                                        (max(0, xs_id - x_pad), xe_id + x_pad, q_start, eff_end, ex_cam_names),
+                                    ).fetchall()
+                                    for dt_v, ch, jn, tot_v in x_rows:
+                                        iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                        slot = tr_by_day.get(iso)
+                                        if not slot:
+                                            continue
+                                        cnt = int(tot_v or 0)
+                                        if ex_cam_dir.get(ch, "OUT") == "IN":
+                                            slot["jumlah_masuk"] += cnt
+                                        else:
+                                            slot["jumlah_keluar"] += cnt
+                                        slot["values"][ch] = slot["values"].get(ch, 0) + cnt
+                                        ju = _normalize_jenis_kendaraan(jn)
+                                        if ju and ju in slot["by_jenis"]:
+                                            slot["by_jenis"][ju] += cnt
+                                            cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                                            cam_j[ju] = cam_j.get(ju, 0) + cnt
+                except Exception as ex_err:
+                    logger.warning("Extra server Nataru error (%s/%s %s): %s", wl, ex_cfg.get("server_id"), pk, ex_err)
         except HTTPException:
             raise
         except Exception as exc:
             logger.warning("History Nataru Region error (%s %s): %s", wl, pk, exc)
             raise HTTPException(status_code=503, detail=f"Gagal memuat history Nataru {wl}: {exc}") from exc
+
+        all_tr_specs = list(tr_specs)
+        for ex_cfg in (reg_cfg.get("extra_traffic_servers") or []):
+            all_tr_specs.extend(ex_cfg.get("traffic") or [])
 
         return {
             "wilayah": wl,
@@ -4084,7 +4211,7 @@ def get_history_nataru_region(
             "periode_label": p_cfg["label"],
             "start_date": start_d.isoformat(),
             "end_date": end_d.isoformat(),
-            "locations": [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in tr_specs],
+            "locations": [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in all_tr_specs],
             "people_locations": [{"key": cam, "label": lbl} for lbl, cam in pp_specs],
             "rows": [tr_by_day[d.isoformat()] for d in days_list],
             "people_rows": [pp_by_day[d.isoformat()] for d in days_list],
@@ -4092,18 +4219,19 @@ def get_history_nataru_region(
             "latency_ms": round((time.perf_counter() - started) * 1000),
         }
 
+    cache_ver = "v3" if wl == "sc-bali" else "v2"
     if not is_backdate and start_d < today_d <= end_d:
         yesterday_d = today_d - datetime.timedelta(days=1)
         base_res = _cached_fetch(
             namespace=f"history_nataru_{wl}",
-            key=f"{pk}_upto_{yesterday_d.isoformat()}_v2",
+            key=f"{pk}_upto_{yesterday_d.isoformat()}_{cache_ver}",
             is_backdate=True,
             compute_fn=lambda: _compute(start_d, yesterday_d),
             live_ttl_sec=180.0,
         )
         today_res = _cached_fetch(
             namespace=f"history_nataru_{wl}",
-            key=f"{pk}_day_{today_d.isoformat()}_v2",
+            key=f"{pk}_day_{today_d.isoformat()}_{cache_ver}",
             is_backdate=False,
             compute_fn=lambda: _compute(today_d, today_d),
             live_ttl_sec=5.0,
@@ -4112,7 +4240,7 @@ def get_history_nataru_region(
 
     return _cached_fetch(
         namespace=f"history_nataru_{wl}",
-        key=f"{pk}_v2",
+        key=f"{pk}_{cache_ver}",
         is_backdate=is_backdate,
         compute_fn=lambda: _compute(start_d, end_d),
         live_ttl_sec=0.0,
