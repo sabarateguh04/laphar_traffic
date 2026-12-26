@@ -66,6 +66,7 @@ export default function CustomDataPanel() {
   const [cctvLoading, setCctvLoading] = useState(false);
 
   // Form state
+  const [showForm, setShowForm] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState("Operasi Custom 2026");
   const [dataType, setDataType] = useState("traffic");
@@ -263,6 +264,7 @@ export default function CustomDataPanel() {
 
   async function handleViewPreset(preset) {
     applyPresetToForm(preset, false);
+    setShowForm(false);
     await handleGenerate({
       name: preset.name,
       data_type: preset.data_type,
@@ -277,6 +279,7 @@ export default function CustomDataPanel() {
 
   function handleEditPreset(preset) {
     applyPresetToForm(preset, true);
+    setShowForm(true);
     setNotice(`Mode Edit aktif untuk "${preset.name}". Ubah parameter/titik lalu klik Update Preset.`);
   }
 
@@ -482,19 +485,35 @@ export default function CustomDataPanel() {
               Klik <strong>View</strong> untuk langsung generate, <strong>Edit</strong> untuk ubah titik/CCTV, atau <strong>Delete</strong> untuk menghapus.
             </p>
           </div>
-          {editingId && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingId(null);
-                setGroups([makeEmptyGroup(1)]);
-                setNotice("");
-              }}
-              className="h-7 px-2.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-300 text-xs font-medium hover:bg-amber-500/25"
-            >
-              + Buat Custom Baru
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {!showForm && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setGroups([makeEmptyGroup(1)]);
+                  setShowForm(true);
+                  setNotice("");
+                }}
+                className="h-7 px-3 rounded bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#3b82f6]"
+              >
+                + Buat Custom Baru
+              </button>
+            )}
+            {showForm && editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setGroups([makeEmptyGroup(1)]);
+                  setNotice("");
+                }}
+                className="h-7 px-2.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-300 text-xs font-medium hover:bg-amber-500/25"
+              >
+                + Buat Custom Baru
+              </button>
+            )}
+          </div>
         </div>
 
         {presets.length === 0 ? (
@@ -567,7 +586,8 @@ export default function CustomDataPanel() {
         )}
       </div>
 
-      {/* 2. Form Builder Card */}
+      {/* 2. Form Builder Card (di-hide otomatis saat mode View agar fokus ke tabel hasil) */}
+      {showForm && (
       <div className="panel p-4 flex flex-col gap-3.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="kicker">{editingId ? "Edit Konfigurasi Custom Data" : "Buat Custom Data Baru"}</h2>
@@ -953,6 +973,11 @@ export default function CustomDataPanel() {
           <div className="px-3 py-2 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs">{notice}</div>
         )}
       </div>
+      )}
+
+      {!showForm && error && (
+        <div className="px-3 py-2 rounded border border-red-500/40 bg-red-500/10 text-red-300 text-xs">{error}</div>
+      )}
 
       {/* 3. Result Table + Export */}
       {result && (
@@ -979,12 +1004,27 @@ export default function CustomDataPanel() {
                 PNG
               </button>
             </div>
-            <div className="flex items-center gap-3 text-xs text-[#94a3b8]">
+            <div className="flex items-center gap-2.5 flex-wrap text-xs text-[#94a3b8]">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={hideEmpty} onChange={(e) => setHideEmpty(e.target.checked)} />
                 <span>Sembunyikan baris kosong</span>
               </label>
               <span className="font-mono text-[11px]">({result.latency_ms} ms)</span>
+              <button
+                type="button"
+                onClick={() => handleGenerate()}
+                disabled={queryLoading}
+                className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#e2e8f0] hover:bg-[#243044] disabled:opacity-50"
+              >
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowInfoModal(true)}
+                className="h-7 px-3 rounded bg-gradient-to-r from-[#1d4ed8] to-[#0284c7] text-white text-xs font-semibold hover:brightness-110"
+              >
+                Generate Infografis (16:9)
+              </button>
             </div>
           </div>
 
