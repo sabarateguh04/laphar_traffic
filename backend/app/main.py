@@ -7,7 +7,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api import routes_auth, routes_integrations
+from app.api import routes_auth, routes_custom_data, routes_integrations
 from app.config import settings
 
 app = FastAPI(
@@ -39,6 +39,7 @@ async def add_security_headers(request: Request, call_next):
 
 app.include_router(routes_auth.router)
 app.include_router(routes_integrations.router)
+app.include_router(routes_custom_data.router)
 
 
 @app.on_event("startup")

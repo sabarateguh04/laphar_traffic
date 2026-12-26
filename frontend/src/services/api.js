@@ -208,3 +208,26 @@ export const getDailyPeople = ({ wilayah, namaCctv, tanggal } = {}) => {
   if (tanggal) params.set("tanggal", tanggal);
   return request(`/integrations/daily/people?${params.toString()}`);
 };
+
+// ---- Custom Data Builder & Presets ----
+export const getCustomDataSources = () => request("/integrations/custom-data/sources");
+export const getCustomDataPresets = () => request("/integrations/custom-data/presets");
+export const createCustomDataPreset = (payload) =>
+  request("/integrations/custom-data/presets", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const updateCustomDataPreset = (id, payload) =>
+  request(`/integrations/custom-data/presets/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+export const deleteCustomDataPreset = (id) =>
+  request(`/integrations/custom-data/presets/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+export const runCustomDataQuery = (payload) =>
+  request("/integrations/custom-data/query", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });

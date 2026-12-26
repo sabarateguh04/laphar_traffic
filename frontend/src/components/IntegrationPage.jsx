@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import CustomDataPanel from "./CustomDataPanel.jsx";
 import HistoryNataruBandungPanel from "./HistoryNataruBandungPanel.jsx";
 import HistoryNataruJogjaPanel from "./HistoryNataruJogjaPanel.jsx";
 import HistoryNataruRegionPanel from "./HistoryNataruRegionPanel.jsx";
@@ -39,6 +40,12 @@ const OTHER_MENU_GROUPS = [
     items: [
       { id: "sm_analitik", label: "DATA CCTV SM-PROVINCE" },
       { id: "sm_analitik_api", label: "DATA CCTV SM-PROVINCE - API", adminOnly: true },
+    ],
+  },
+  {
+    group: "Custom Report",
+    items: [
+      { id: "custom_data", label: "Custom Data" },
     ],
   },
 ];
@@ -419,6 +426,8 @@ export default function IntegrationPage({ userRole = "operator" }) {
               ? "History Nataru Medan (Operasi Lilin 2023, 2024, 2025, 2026 — SC Medan)"
               : tab === "history_nataru_solo"
               ? "History Nataru Solo (Operasi Lilin 2023, 2024, 2025, 2026 — SC Solo)"
+              : tab === "custom_data"
+              ? "Custom Data Builder — Traffic / People, Harian / Per-Jam, Simpan Preset & Infografis"
               : tab === "laphar"
               ? "Laporan Traffic per-jam"
               : "Laporan Traffic Realtime"}
@@ -437,6 +446,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
         {isAdmin && tab === "people_api" && <PeopleMobilityApiPanel />}
         {tab === "sm_analitik" && <SmAnalitikPanel />}
         {isAdmin && tab === "sm_analitik_api" && <SmAnalitikApiPanel />}
+        {tab === "custom_data" && <CustomDataPanel />}
 
         {isAdmin && tab === "server" && (
           <>
