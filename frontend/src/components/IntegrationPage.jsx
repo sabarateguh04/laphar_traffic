@@ -20,18 +20,18 @@ import {
 
 const OTHER_MENU_GROUPS = [
   {
-    group: "Laphar Traffic",
+    group: "Laphar Traffic (DIY)",
     items: [
-      { id: "laphar_realtime", label: "Laphar Traffic Realtime" },
-      { id: "laphar", label: "Laphar Traffic per-jam" },
-      { id: "laphar_api", label: "Laphar Traffic - API", adminOnly: true },
+      { id: "laphar_realtime", label: "Laphar Traffic Realtime (DIY)" },
+      { id: "laphar", label: "Laphar Traffic per-jam (DIY)" },
+      { id: "laphar_api", label: "Laphar Traffic - API (DIY)", adminOnly: true },
     ],
   },
   {
-    group: "People Mobility",
+    group: "People Mobility (DIY)",
     items: [
-      { id: "people", label: "People Mobility" },
-      { id: "people_api", label: "People Mobility - API", adminOnly: true },
+      { id: "people", label: "People Mobility (DIY)" },
+      { id: "people_api", label: "People Mobility - API (DIY)", adminOnly: true },
     ],
   },
   {
