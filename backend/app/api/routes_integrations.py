@@ -3650,3 +3650,245 @@ async def generate_history_nataru_bandung_infografis():
             status_code=502,
             detail=f"Gagal menghubungi layanan infografis Alesha ({alesha_base}): {exc}",
         ) from exc
+
+
+# ---------------------------------------------------------------------------
+# History Nataru Multi-Region (SC Solo, SC Medan, Smart Province Bali — 2025-2026)
+# ---------------------------------------------------------------------------
+_REGION_NATARU_SPECS: dict[str, dict[str, Any]] = {
+    "sc-solo": {
+        "server_id": "sm_solo",
+        "tables": {"2025-2026": "summary_traffic_categories", "2026-2027": "summary_traffic_categories"},
+        "traffic": [
+            ("Tugu Lilin (IN)", "CTV009-KORLAN-SIMPANG-TUGU-LILIN", "IN"),
+            ("Banyuanyar (IN)", "CTV004-KORLAN-SIMPANG-BANYUANYAR", "IN"),
+            ("Makuto (IN)", "CTV015-KORLAN-TUGU-MAKUTO", "IN"),
+            ("Jurug (IN)", "CTV328-SMCT-ANPR-JURUG", "IN"),
+            ("Ringroad Mojosongo (IN)", "CTV008-KORLAN-SIMPANG-RING-ROAD-MOJOSONGO", "IN"),
+            ("Tamansari (OUT)", "CTV038-KORLAN-DEPAN-RM-TAMANSARI", "OUT"),
+            ("Tanjung Anom (OUT)", "CTV057-KORLAN-BATAS-KOTA-TANJUNG-ANOM", "OUT"),
+            ("Kleco (OUT)", "CTV011-KORLAN-BATAS-KOTA-KLECO", "OUT"),
+            ("Jurug (OUT)", "CTV007-KORLAN-BATAS-JURUG", "OUT"),
+            ("Barat Lottemart (OUT)", "CTV058-KORLAN-SIMPANG-EMPAT-BARAT-LOTTE-MART", "OUT"),
+        ],
+        "people": [
+            ("Masjid Syekh Zayed", "CTV327-SMCT-ANPR-MASJID-ZAYED"),
+            ("Balai Kota Surakarta", "CTV107-DSHB-BALAIKOTA-SURAKARTA"),
+            ("Pasar Gede", "CTV021-KORLAN-SIMPANG-EMPAT-PASAR-GEDE"),
+        ],
+    },
+    "sc-medan": {
+        "server_id": "sm_medan",
+        "tables": {"2025-2026": "summary_traffic_categories", "2026-2027": "summary_traffic_categories"},
+        "traffic": [
+            ("Simpang Pos (IN)", "CTV077 DSHB VID SIMPANG POS II-I", "IN"),
+            ("Glugur (IN)", "CTV207 DHSB VID GLUGUR 3", "IN"),
+            ("Pinang Baris (IN)", "CTV135 DSHB VID SIMP P BARIS 2", "IN"),
+            ("Mandala (IN)", "CTV014 DSHB VID SIMP MANDALA 3", "IN"),
+            ("Simpang Pos (OUT)", "CTV076 DSHB VID SIMPANG POS I-I", "OUT"),
+            ("Glugur (OUT)", "CTV185 DSHB VID GLUGUR", "OUT"),
+            ("Pinang Baris (OUT)", "CTV201 DHSB VID SIMP P BARIS 1", "OUT"),
+            ("Raja Ah. Nasution (OUT)", "CTV192 DSHB VID SIMP RAJA AH NASUTION", "OUT"),
+        ],
+        "people": [],
+    },
+    "sc-bali": {
+        "server_id": "sm_bali",
+        "tables": {"2025-2026": "summary_traffic_category", "2026-2027": "summary_traffic_category"},
+        "traffic": [
+            ("Gilimanuk Pelabuhan (IN)", "CTV18 KORLAN GILIMANUK PELABUHAN", "IN"),
+            ("Rest Area Yeh Leh (IN)", "CTV130 ATMS JBR REST AREA YEH LEH", "IN"),
+            ("Rest Area Selabih (OUT)", "CTV131 ATMS TBN REST AREA SELABIH", "OUT"),
+            ("Badung Mengwi (IN)", "CTV13 SMARTCITY BADUNG MENGWI", "IN"),
+            ("Badung Hyno (IN)", "CTV14 SMARTCITY BADUNG HYNO", "IN"),
+            ("Denpasar TL Umanyar (IN)", "CTV09 SMARTCITY DENPASAR TL UMANYAR", "IN"),
+            ("Pospol Dakdakan (OUT)", "CTV136 ATMS TBN POSPOL DAKDAKAN", "OUT"),
+            ("WR Supratman (IN)", "CTV10 SMARTCITY DENPASAR WR SUPRATMAN", "IN"),
+            ("Simpang Ketewel Gianyar (IN)", "CTV21 KORLAN SIMPANG KETEWEL GIANYAR", "IN"),
+            ("Simpang Ketewel (OUT)", "CTV12 SMARTCITY GIANYAR SIMPANG KETEWEL", "OUT"),
+            ("Bandara Ngurah Rai (IN)", "CTV31 KORLAN BANDARA NGURAH RAI", "IN"),
+            ("Bandara Ngurah Rai (OUT)", "CTV204 KORLAN BANDARA NGURAH RAI", "OUT"),
+            ("Lippo Mall Kuta (OUT)", "CTV23 KORLAN LIPPO MALL KUTA", "OUT"),
+        ],
+        "people": [
+            ("Jembrana Gilimanuk", "CTV15 SMARTCITY JEMBRANA GILIMANUK"),
+            ("Karangasem Padang Bai", "CTV16 SMARTCITY KARANGASEM PADANG BAI"),
+            ("Kuta Indian Downtown", "CTV180 DISKOM BDG KUTA INDIAN DOWNTOWN"),
+        ],
+    },
+}
+
+
+@router.get("/history-nataru-region")
+def get_history_nataru_region(
+    wilayah: str = Query(..., description="Kode wilayah: sc-solo, sc-medan, sc-bali, atau sc-bandung"),
+    periode: str = Query(default="2025-2026", description="Periode: 2025-2026 atau 2026-2027"),
+):
+    """Agregasi harian Traffic & People Counting 2025-2026/2026-2027 dengan persistent backdate cache untuk Solo, Medan, Bali, Bandung."""
+    wl = (wilayah or "").strip().lower()
+    if wl in ("sc-bandung", "bandung"):
+        return get_history_nataru_bandung(periode=periode)
+    if wl not in _REGION_NATARU_SPECS:
+        raise HTTPException(status_code=400, detail=f"Wilayah tidak valid: {wilayah}. Gunakan sc-solo, sc-medan, sc-bali, atau sc-bandung.")
+    pk = (periode or "2025-2026").strip()
+    if pk not in _BANDUNG_NATARU_PERIODS:
+        raise HTTPException(status_code=400, detail=f"Periode tidak valid: {pk}. Gunakan 2025-2026 atau 2026-2027.")
+
+    reg_cfg = _REGION_NATARU_SPECS[wl]
+    p_cfg = _BANDUNG_NATARU_PERIODS[pk]
+    start_d: datetime.date = p_cfg["start_date"]
+    end_d: datetime.date = p_cfg["end_date"]
+    table_name: str = reg_cfg["tables"][pk]
+    today_d = datetime.date.today()
+    is_backdate = end_d < today_d
+
+    def _compute() -> dict[str, Any]:
+        server = _find_server(reg_cfg["server_id"])
+        tr_specs = reg_cfg["traffic"]
+        pp_specs = reg_cfg["people"]
+        cam_dir = {cam: d for _, cam, d in tr_specs}
+        cam_names = [cam for _, cam, _ in tr_specs]
+        pp_names = [cam for _, cam in pp_specs]
+
+        days_list: list[datetime.date] = []
+        cur = start_d
+        while cur <= end_d:
+            days_list.append(cur)
+            cur += datetime.timedelta(days=1)
+
+        tr_by_day: dict[str, dict[str, Any]] = {
+            d.isoformat(): {
+                "date": d.isoformat(),
+                "jumlah_masuk": 0,
+                "jumlah_keluar": 0,
+                "values": {},
+                "by_jenis": {j: 0 for j in _BANDUNG_JENIS_OPTIONS},
+                "by_cam_jenis": {},
+            }
+            for d in days_list
+        }
+        pp_by_day: dict[str, dict[str, Any]] = {
+            d.isoformat(): {"date": d.isoformat(), "jumlah_pria": 0, "jumlah_wanita": 0, "by_cam": {}}
+            for d in days_list
+        }
+        pp_hourly_sum = [0] * 24
+
+        started = time.perf_counter()
+        try:
+            with _connect(server, SM_ANALITIK_DB_NAME) as conn:
+                with conn.transaction():
+                    conn.execute("SET LOCAL TRANSACTION READ ONLY")
+                    conn.execute("SET LOCAL statement_timeout = 90000")
+
+                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                    eff_end = min(end_d, today_d)
+                    _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
+                    probe_d = eff_end
+                    while e_id is None and probe_d > start_d:
+                        probe_d -= datetime.timedelta(days=1)
+                        _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
+
+                    if s_id is not None and e_id is not None and cam_names:
+                        pad = 80000
+                        t_rows = conn.execute(
+                            f"""
+                            SELECT
+                                s.ctddate,
+                                s.channel_name,
+                                COALESCE(m.jenis_kendaraan, 'LAINNYA') AS jenis,
+                                SUM(COALESCE(s.jml, 0)) AS tot
+                            FROM public.{table_name} s
+                            LEFT JOIN public.dahua_car_type d ON d.codetype::text = s.car_type::text
+                            LEFT JOIN public.mstr_jenis_kendaraan m ON m.rowid = d.jenis_kendaraan_id
+                            WHERE s.rowid BETWEEN %s AND %s
+                              AND s.ctddate BETWEEN %s AND %s
+                              AND s.channel_name = ANY(%s)
+                            GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
+                            """,
+                            (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                        ).fetchall()
+                        for dt_v, ch, jn, tot_v in t_rows:
+                            iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                            slot = tr_by_day.get(iso)
+                            if not slot:
+                                continue
+                            cnt = int(tot_v or 0)
+                            if cam_dir.get(ch, "IN") == "IN":
+                                slot["jumlah_masuk"] += cnt
+                            else:
+                                slot["jumlah_keluar"] += cnt
+                            slot["values"][ch] = slot["values"].get(ch, 0) + cnt
+                            ju = str(jn or "").upper()
+                            if ju in slot["by_jenis"]:
+                                slot["by_jenis"][ju] += cnt
+                                cam_j = slot["by_cam_jenis"].setdefault(ch, {})
+                                cam_j[ju] = cam_j.get(ju, 0) + cnt
+
+                    if pp_names:
+                        ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
+                        _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
+                        probe_p = eff_end
+                        while pe_id is None and probe_p > start_d:
+                            probe_p -= datetime.timedelta(days=1)
+                            _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
+                        if ps_id is not None and pe_id is not None:
+                            pad = 80000
+                            p_rows = conn.execute(
+                                """
+                                SELECT
+                                    ctddate,
+                                    channel_name,
+                                    COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0) AS hr,
+                                    LOWER(COALESCE(gender::text, '')) AS g,
+                                    SUM(COALESCE(jml, 0)) AS tot
+                                FROM public.summary_human_body
+                                WHERE rowid BETWEEN %s AND %s
+                                  AND ctddate BETWEEN %s AND %s
+                                  AND channel_name = ANY(%s)
+                                GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
+                                """,
+                                (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
+                            ).fetchall()
+                            for dt_v, ch, hr_v, g_v, tot_v in p_rows:
+                                iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
+                                slot = pp_by_day.get(iso)
+                                if not slot:
+                                    continue
+                                cnt = int(tot_v or 0)
+                                cam_slot = slot["by_cam"].setdefault(ch, {"pria": 0, "wanita": 0})
+                                if g_v in ("1", "male", "pria", "m", "laki-laki"):
+                                    slot["jumlah_pria"] += cnt
+                                    cam_slot["pria"] += cnt
+                                else:
+                                    slot["jumlah_wanita"] += cnt
+                                    cam_slot["wanita"] += cnt
+                                h_int = int(hr_v or 0)
+                                if 0 <= h_int < 24 and iso < today_d.isoformat():
+                                    pp_hourly_sum[h_int] += cnt
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("History Nataru Region error (%s %s): %s", wl, pk, exc)
+            raise HTTPException(status_code=503, detail=f"Gagal memuat history Nataru {wl}: {exc}") from exc
+
+        return {
+            "wilayah": wl,
+            "periode": pk,
+            "periode_label": p_cfg["label"],
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "locations": [{"key": cam, "label": lbl, "direction": d} for lbl, cam, d in tr_specs],
+            "people_locations": [{"key": cam, "label": lbl} for lbl, cam in pp_specs],
+            "rows": [tr_by_day[d.isoformat()] for d in days_list],
+            "people_rows": [pp_by_day[d.isoformat()] for d in days_list],
+            "people_hourly_sum": pp_hourly_sum,
+            "latency_ms": round((time.perf_counter() - started) * 1000),
+        }
+
+    return _cached_fetch(
+        namespace=f"history_nataru_{wl}",
+        key=pk,
+        is_backdate=is_backdate,
+        compute_fn=_compute,
+        live_ttl_sec=180.0,
+    )
