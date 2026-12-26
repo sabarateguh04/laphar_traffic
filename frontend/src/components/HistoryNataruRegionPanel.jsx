@@ -21,6 +21,7 @@ const REGION_META = {
     slug: "bali",
     shortName: "Bali",
     titleUpper: "SMART PROVINCE BALI",
+    modalSubtitle: "SMART PROVINCE BALI",
     trafficUpper: "SMART PROVINCE BALI PERBATASAN PROVINSI & WILAYAH",
     btnLabel: "Generate Infografis Prediksi & Proyeksi Bali (2023–2026)",
     peopleNihil: false,
@@ -29,6 +30,7 @@ const REGION_META = {
     slug: "medan",
     shortName: "Medan",
     titleUpper: "SMART CITY MEDAN",
+    modalSubtitle: "SMART CITY MEDAN / Sumatera Utara",
     trafficUpper: "SMART CITY MEDAN BATAS KOTA SUMATERA UTARA",
     btnLabel: "Generate Infografis Prediksi & Proyeksi Medan (2023–2026)",
     peopleNihil: true,
@@ -37,6 +39,7 @@ const REGION_META = {
     slug: "solo",
     shortName: "Solo",
     titleUpper: "SMART CITY SOLO",
+    modalSubtitle: "SMART CITY SOLO / Jawa Tengah",
     trafficUpper: "SMART CITY SOLO BATAS KOTA JAWA TENGAH",
     btnLabel: "Generate Infografis Prediksi & Proyeksi Solo (2023–2026)",
     peopleNihil: false,
@@ -1544,7 +1547,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali" }) {
             <div className="px-4 py-3 border-b border-[#22304a] flex items-center justify-between gap-3 flex-wrap bg-[#131d2e]">
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  Infografis Prediksi & Proyeksi Operasi Lilin 2026 ({meta.titleUpper} / Jawa Barat)
+                  Infografis Prediksi & Proyeksi Operasi Lilin 2026 ({meta.modalSubtitle})
                 </h3>
                 <p className="text-[11px] text-[#8ea0b8] mt-0.5">
                   Pembandingan otomatis H1–H{infoResult.compare_days || "?"} ({infoResult.compare_days || "?"} hari berjalan) ·{" "}
