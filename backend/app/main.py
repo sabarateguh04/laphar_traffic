@@ -41,6 +41,11 @@ app.include_router(routes_auth.router)
 app.include_router(routes_integrations.router)
 
 
+@app.on_event("startup")
+def _start_nataru_warmer():
+    routes_integrations.start_nataru_cache_prewarmer()
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}

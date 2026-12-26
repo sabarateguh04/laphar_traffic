@@ -58,18 +58,47 @@ export const getLapharTraffic = ({ date, jenisKendaraan } = {}) => {
   return request(`/integrations/laphar-traffic${qs ? `?${qs}` : ""}`);
 };
 export const getLapharTrafficSources = () => request("/integrations/laphar-traffic/sources");
-export const getHistoryNataruJogja = ({ periode, jenisKendaraan } = {}) => {
+const _HISTORY_MEM_CACHE = new Map();
+const _HISTORY_INFLIGHT = new Map();
+
+function _cachedHistoryGet(url, periode, { force = false } = {}) {
+  const isBackdate = periode && periode !== "2026-2027";
+  const ttlMs = isBackdate ? 24 * 60 * 60 * 1000 : 60 * 1000;
+  const now = Date.now();
+  if (!force) {
+    const hit = _HISTORY_MEM_CACHE.get(url);
+    if (hit && now - hit.ts < ttlMs) {
+      return Promise.resolve(hit.data);
+    }
+    const inflight = _HISTORY_INFLIGHT.get(url);
+    if (inflight) return inflight;
+  }
+  const p = request(url)
+    .then((data) => {
+      _HISTORY_MEM_CACHE.set(url, { ts: Date.now(), data });
+      _HISTORY_INFLIGHT.delete(url);
+      return data;
+    })
+    .catch((err) => {
+      _HISTORY_INFLIGHT.delete(url);
+      throw err;
+    });
+  _HISTORY_INFLIGHT.set(url, p);
+  return p;
+}
+
+export const getHistoryNataruJogja = ({ periode, jenisKendaraan, force = false } = {}) => {
   const params = new URLSearchParams();
   if (periode) params.set("periode", periode);
   if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
   const qs = params.toString();
-  return request(`/integrations/history-nataru-jogja${qs ? `?${qs}` : ""}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-jogja${qs ? `?${qs}` : ""}`, periode, { force });
 };
-export const getHistoryNataruJogjaPeople = ({ periode } = {}) => {
+export const getHistoryNataruJogjaPeople = ({ periode, force = false } = {}) => {
   const params = new URLSearchParams();
   if (periode) params.set("periode", periode);
   const qs = params.toString();
-  return request(`/integrations/history-nataru-jogja/people${qs ? `?${qs}` : ""}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-jogja/people${qs ? `?${qs}` : ""}`, periode, { force });
 };
 export const getHistoryNataruJogjaApi = ({ periode = "all" } = {}) => {
   const params = new URLSearchParams();
@@ -81,18 +110,18 @@ export const generateHistoryNataruJogjaInfografis = () =>
     method: "POST",
   });
 
-export const getHistoryNataruBandung = ({ periode, jenisKendaraan } = {}) => {
+export const getHistoryNataruBandung = ({ periode, jenisKendaraan, force = false } = {}) => {
   const params = new URLSearchParams();
   if (periode) params.set("periode", periode);
   if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
   const qs = params.toString();
-  return request(`/integrations/history-nataru-bandung/table${qs ? `?${qs}` : ""}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-bandung/table${qs ? `?${qs}` : ""}`, periode, { force });
 };
-export const getHistoryNataruBandungPeople = ({ periode } = {}) => {
+export const getHistoryNataruBandungPeople = ({ periode, force = false } = {}) => {
   const params = new URLSearchParams();
   if (periode) params.set("periode", periode);
   const qs = params.toString();
-  return request(`/integrations/history-nataru-bandung/people${qs ? `?${qs}` : ""}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-bandung/people${qs ? `?${qs}` : ""}`, periode, { force });
 };
 export const getHistoryNataruBandungApi = ({ periode = "all" } = {}) => {
   const params = new URLSearchParams();
@@ -104,18 +133,18 @@ export const generateHistoryNataruBandungInfografis = () =>
     method: "POST",
   });
 
-export const getHistoryNataruRegion = ({ wilayah, periode, jenisKendaraan } = {}) => {
+export const getHistoryNataruRegion = ({ wilayah, periode, jenisKendaraan, force = false } = {}) => {
   const params = new URLSearchParams();
   if (wilayah) params.set("wilayah", wilayah);
   if (periode) params.set("periode", periode);
   if (jenisKendaraan) params.set("jenis_kendaraan", jenisKendaraan);
-  return request(`/integrations/history-nataru-region/table?${params.toString()}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-region/table?${params.toString()}`, periode, { force });
 };
-export const getHistoryNataruRegionPeople = ({ wilayah, periode } = {}) => {
+export const getHistoryNataruRegionPeople = ({ wilayah, periode, force = false } = {}) => {
   const params = new URLSearchParams();
   if (wilayah) params.set("wilayah", wilayah);
   if (periode) params.set("periode", periode);
-  return request(`/integrations/history-nataru-region/people?${params.toString()}`);
+  return _cachedHistoryGet(`/integrations/history-nataru-region/people?${params.toString()}`, periode, { force });
 };
 export const getHistoryNataruRegionApi = ({ wilayah, periode = "all" } = {}) => {
   const params = new URLSearchParams();

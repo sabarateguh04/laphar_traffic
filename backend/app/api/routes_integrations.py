@@ -762,7 +762,7 @@ def get_history_nataru_jogja(
         cache_key,
         is_backdate=period_cfg["end_date"] < datetime.date.today(),
         compute_fn=lambda: _compute_history_nataru_jogja(period_key, period_cfg, jenis_filter),
-        live_ttl_sec=15.0,
+        live_ttl_sec=180.0,
     )
 
 
@@ -1031,7 +1031,7 @@ def get_history_nataru_jogja_people(
         cache_key,
         is_backdate=period_cfg["end_date"] < datetime.date.today(),
         compute_fn=lambda: _compute_history_nataru_jogja_people(period_key, period_cfg),
-        live_ttl_sec=15.0,
+        live_ttl_sec=180.0,
     )
 
 
@@ -3256,6 +3256,26 @@ _BANDUNG_JENIS_OPTIONS: list[str] = ["SEPEDA MOTOR", "MOBIL PENUMPANG", "BUS", "
 _BANDUNG_NATARU_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
+def _merge_nataru_live_day(base_res: dict[str, Any], today_res: dict[str, Any], today_iso: str) -> dict[str, Any]:
+    """Gabungkan cache permanen hari selesai (H1..H-1) dengan query live hari berjalan (1 hari saja)."""
+    t_row = next((r for r in (today_res.get("rows") or []) if r.get("date") == today_iso), None)
+    p_row = next((r for r in (today_res.get("people_rows") or []) if r.get("date") == today_iso), None)
+    merged_rows = [
+        (t_row if (t_row is not None and r.get("date") == today_iso) else r)
+        for r in (base_res.get("rows") or [])
+    ]
+    merged_pp = [
+        (p_row if (p_row is not None and r.get("date") == today_iso) else r)
+        for r in (base_res.get("people_rows") or [])
+    ]
+    return {
+        **base_res,
+        "rows": merged_rows,
+        "people_rows": merged_pp,
+        "latency_ms": int(today_res.get("latency_ms") or 0),
+    }
+
+
 @router.get("/history-nataru-bandung")
 def get_history_nataru_bandung(
     periode: str = Query(default="2025-2026", description="Periode: 2025-2026 atau 2026-2027"),
@@ -3272,7 +3292,7 @@ def get_history_nataru_bandung(
     today_d = datetime.date.today()
     is_backdate = end_d < today_d
 
-    def _compute() -> dict[str, Any]:
+    def _compute(q_start: datetime.date, q_end: datetime.date) -> dict[str, Any]:
         server = _find_server("sm_bandung")
         cam_dir = {cam: d for _, cam, d in _BANDUNG_TRAFFIC_SPECS}
         cam_names = [cam for _, cam, _ in _BANDUNG_TRAFFIC_SPECS]
@@ -3309,11 +3329,11 @@ def get_history_nataru_bandung(
                     conn.execute("SET LOCAL statement_timeout = 90000")
 
                     # 1. Traffic aggregated by (ctddate, channel_name, jenis_kendaraan) using rowid bounds
-                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
-                    eff_end = min(end_d, today_d)
+                    eff_end = min(q_end, today_d)
+                    s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
                     _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
                     probe_d = eff_end
-                    while e_id is None and probe_d > start_d:
+                    while e_id is None and probe_d > q_start:
                         probe_d -= datetime.timedelta(days=1)
                         _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
@@ -3334,7 +3354,7 @@ def get_history_nataru_bandung(
                               AND s.channel_name = ANY(%s)
                             GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
                             """,
-                            (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                            (max(0, s_id - pad), e_id + pad, q_start, eff_end, cam_names),
                         ).fetchall()
                         for dt_v, ch, jn, tot_v in t_rows:
                             iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -3355,10 +3375,10 @@ def get_history_nataru_bandung(
                                 cam_j[ju] = cam_j.get(ju, 0) + cnt
 
                     # 2. People Counting aggregated by (ctddate, channel_name, hour, gender) from summary_human_body
-                    ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
+                    ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
                     _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
                     probe_p = eff_end
-                    while pe_id is None and probe_p > start_d:
+                    while pe_id is None and probe_p > q_start:
                         probe_p -= datetime.timedelta(days=1)
                         _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
 
@@ -3378,7 +3398,7 @@ def get_history_nataru_bandung(
                               AND channel_name = ANY(%s)
                             GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
                             """,
-                            (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
+                            (max(0, ps_id - pad), pe_id + pad, q_start, eff_end, pp_names),
                         ).fetchall()
                         for dt_v, ch, hr_v, g_v, tot_v in p_rows:
                             iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -3416,11 +3436,29 @@ def get_history_nataru_bandung(
             "latency_ms": round((time.perf_counter() - started) * 1000),
         }
 
+    if not is_backdate and start_d < today_d <= end_d:
+        yesterday_d = today_d - datetime.timedelta(days=1)
+        base_res = _cached_fetch(
+            namespace="history_nataru_bandung",
+            key=f"{pk}_upto_{yesterday_d.isoformat()}",
+            is_backdate=True,
+            compute_fn=lambda: _compute(start_d, yesterday_d),
+            live_ttl_sec=180.0,
+        )
+        today_res = _cached_fetch(
+            namespace="history_nataru_bandung",
+            key=f"{pk}_day_{today_d.isoformat()}",
+            is_backdate=False,
+            compute_fn=lambda: _compute(today_d, today_d),
+            live_ttl_sec=180.0,
+        )
+        return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
+
     return _cached_fetch(
         namespace="history_nataru_bandung",
         key=pk,
         is_backdate=is_backdate,
-        compute_fn=_compute,
+        compute_fn=lambda: _compute(start_d, end_d),
         live_ttl_sec=180.0,
     )
 
@@ -3808,7 +3846,7 @@ def get_history_nataru_region(
     today_d = datetime.date.today()
     is_backdate = end_d < today_d
 
-    def _compute() -> dict[str, Any]:
+    def _compute(q_start: datetime.date, q_end: datetime.date) -> dict[str, Any]:
         server = _find_server(reg_cfg["server_id"])
         tr_specs = reg_cfg["traffic"]
         pp_specs = reg_cfg["people"]
@@ -3845,7 +3883,7 @@ def get_history_nataru_region(
                 with conn.transaction():
                     conn.execute("SET LOCAL TRANSACTION READ ONLY")
                     conn.execute("SET LOCAL statement_timeout = 90000")
-                    eff_end = min(end_d, today_d)
+                    eff_end = min(q_end, today_d)
 
                     if backdate_legacy_table and cam_names:
                         h_rows = conn.execute(
@@ -3863,7 +3901,7 @@ def get_history_nataru_region(
                               AND nama_cctv = ANY(%s)
                             GROUP BY tanggal, nama_cctv
                             """,
-                            (start_d, eff_end, cam_names),
+                            (q_start, eff_end, cam_names),
                         ).fetchall()
                         for dt_v, ch, mot_v, mob_v, bus_v, trk_v, tot_v in h_rows:
                             iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -3890,10 +3928,10 @@ def get_history_nataru_region(
                             cam_j["BUS"] = cam_j.get("BUS", 0) + bus_i
                             cam_j["MOBIL BARANG"] = cam_j.get("MOBIL BARANG", 0) + trk_i
                     else:
-                        s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, start_d)
+                        s_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, q_start)
                         _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, eff_end)
                         probe_d = eff_end
-                        while e_id is None and probe_d > start_d:
+                        while e_id is None and probe_d > q_start:
                             probe_d -= datetime.timedelta(days=1)
                             _, e_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, table_name, probe_d)
 
@@ -3914,7 +3952,7 @@ def get_history_nataru_region(
                                   AND s.channel_name = ANY(%s)
                                 GROUP BY s.ctddate, s.channel_name, COALESCE(m.jenis_kendaraan, 'LAINNYA')
                                 """,
-                                (max(0, s_id - pad), e_id + pad, start_d, eff_end, cam_names),
+                                (max(0, s_id - pad), e_id + pad, q_start, eff_end, cam_names),
                             ).fetchall()
                             for dt_v, ch, jn, tot_v in t_rows:
                                 iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -3935,10 +3973,10 @@ def get_history_nataru_region(
 
                     if pp_names:
                         pp_found = 0
-                        ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", start_d)
+                        ps_id, _ = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", q_start)
                         _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", eff_end)
                         probe_p = eff_end
-                        while pe_id is None and probe_p > start_d:
+                        while pe_id is None and probe_p > q_start:
                             probe_p -= datetime.timedelta(days=1)
                             _, pe_id = _find_table_rowid_bounds(conn, server["id"], SM_ANALITIK_DB_NAME, "summary_human_body", probe_p)
                         if ps_id is not None and pe_id is not None:
@@ -3957,7 +3995,7 @@ def get_history_nataru_region(
                                   AND channel_name = ANY(%s)
                                 GROUP BY ctddate, channel_name, COALESCE(NULLIF(split_part(ctdtime::text, ':', 1), '')::int, 0), LOWER(COALESCE(gender::text, ''))
                                 """,
-                                (max(0, ps_id - pad), pe_id + pad, start_d, eff_end, pp_names),
+                                (max(0, ps_id - pad), pe_id + pad, q_start, eff_end, pp_names),
                             ).fetchall()
                             for dt_v, ch, hr_v, g_v, tot_v in p_rows:
                                 iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -3992,7 +4030,7 @@ def get_history_nataru_region(
                                       AND nama_cctv = ANY(%s)
                                     GROUP BY tanggal, nama_cctv
                                     """,
-                                    (start_d, eff_end, pp_names),
+                                    (q_start, eff_end, pp_names),
                                 ).fetchall()
                                 for dt_v, ch, pr_v, wn_v in ov_rows:
                                     iso = dt_v.isoformat() if hasattr(dt_v, "isoformat") else str(dt_v)
@@ -4028,11 +4066,29 @@ def get_history_nataru_region(
             "latency_ms": round((time.perf_counter() - started) * 1000),
         }
 
+    if not is_backdate and start_d < today_d <= end_d:
+        yesterday_d = today_d - datetime.timedelta(days=1)
+        base_res = _cached_fetch(
+            namespace=f"history_nataru_{wl}",
+            key=f"{pk}_upto_{yesterday_d.isoformat()}_v2",
+            is_backdate=True,
+            compute_fn=lambda: _compute(start_d, yesterday_d),
+            live_ttl_sec=180.0,
+        )
+        today_res = _cached_fetch(
+            namespace=f"history_nataru_{wl}",
+            key=f"{pk}_day_{today_d.isoformat()}_v2",
+            is_backdate=False,
+            compute_fn=lambda: _compute(today_d, today_d),
+            live_ttl_sec=180.0,
+        )
+        return _merge_nataru_live_day(base_res, today_res, today_d.isoformat())
+
     return _cached_fetch(
         namespace=f"history_nataru_{wl}",
         key=f"{pk}_v2",
         is_backdate=is_backdate,
-        compute_fn=_compute,
+        compute_fn=lambda: _compute(start_d, end_d),
         live_ttl_sec=180.0,
     )
 
@@ -4307,3 +4363,56 @@ async def generate_history_nataru_region_infografis(
             status_code=502,
             detail=f"Gagal menghubungi layanan infografis Alesha ({alesha_base}): {exc}",
         ) from exc
+
+
+_PREWARMER_STARTED = False
+
+
+def start_nataru_cache_prewarmer() -> None:
+    """Background daemon ringan untuk menghangatkan cache backdate (2023-2025 & H-1 2026) tanpa memblokir startup."""
+    global _PREWARMER_STARTED
+    if _PREWARMER_STARTED:
+        return
+    _PREWARMER_STARTED = True
+
+    def _warm_once() -> None:
+        jobs = [
+            ("jogja 2024-2025", lambda: get_history_nataru_jogja(periode="2024-2025", jenis_kendaraan=None)),
+            ("jogja 2025-2026", lambda: get_history_nataru_jogja(periode="2025-2026", jenis_kendaraan=None)),
+            ("jogja people 2024-2025", lambda: get_history_nataru_jogja_people(periode="2024-2025")),
+            ("jogja people 2025-2026", lambda: get_history_nataru_jogja_people(periode="2025-2026")),
+            ("bandung 2025-2026", lambda: get_history_nataru_bandung(periode="2025-2026")),
+            ("bandung 2026-2027", lambda: get_history_nataru_bandung(periode="2026-2027")),
+        ]
+        for wl in ("sc-solo", "sc-bali", "sc-medan"):
+            for pk in ("2023-2024", "2024-2025", "2025-2026", "2026-2027"):
+                jobs.append((f"{wl} {pk}", lambda _w=wl, _p=pk: get_history_nataru_region(wilayah=_w, periode=_p)))
+
+        for label, fn in jobs:
+            try:
+                fn()
+                logger.info("[NATARU_PREWARM] Ready: %s", label)
+            except Exception as exc:
+                logger.warning("[NATARU_PREWARM] Skip %s: %s", label, exc)
+            time.sleep(0.3)
+
+    def _loop() -> None:
+        time.sleep(6.0)
+        _warm_once()
+        # Harian 00:05 WIB (17:05 UTC): pre-warm hari H-1 sebelum auto-report WA 00:15 WIB
+        while True:
+            try:
+                now_utc = datetime.datetime.utcnow()
+                now_wib = now_utc + datetime.timedelta(hours=7)
+                next_run = now_wib.replace(hour=0, minute=5, second=0, microsecond=0)
+                if next_run <= now_wib:
+                    next_run += datetime.timedelta(days=1)
+                wait_sec = max(60.0, (next_run - now_wib).total_seconds())
+                time.sleep(wait_sec)
+                _warm_once()
+            except Exception as exc:
+                logger.warning("[NATARU_PREWARM] Loop error: %s", exc)
+                time.sleep(300.0)
+
+    t = threading.Thread(target=_loop, name="nataru-cache-prewarmer", daemon=True)
+    t.start()
