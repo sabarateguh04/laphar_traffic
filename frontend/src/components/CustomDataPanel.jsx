@@ -88,6 +88,7 @@ export default function CustomDataPanel() {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
   const [hideEmpty, setHideEmpty] = useState(false);
+  const [showMappingCctv, setShowMappingCctv] = useState(false);
   const [exporting, setExporting] = useState("");
   const tableRef = useRef(null);
 
@@ -1012,6 +1013,13 @@ export default function CustomDataPanel() {
               <span className="font-mono text-[11px]">({result.latency_ms} ms)</span>
               <button
                 type="button"
+                onClick={() => setShowMappingCctv((v) => !v)}
+                className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#d7dee8] hover:bg-[#243044]"
+              >
+                {showMappingCctv ? "Sembunyikan Mapping CCTV" : "Tampilkan Mapping CCTV"}
+              </button>
+              <button
+                type="button"
                 onClick={() => handleGenerate()}
                 disabled={queryLoading}
                 className="h-7 px-2.5 rounded border border-[#2a3240] bg-[#1a2333] text-xs text-[#e2e8f0] hover:bg-[#243044] disabled:opacity-50"
@@ -1158,6 +1166,76 @@ export default function CustomDataPanel() {
                   </td>
                 </tr>
               </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {showMappingCctv && result?.locations && (
+        <div className="panel p-3">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <h3 className="kicker">
+              Mapping CCTV Custom Data — {result.name} ({result.locations.length} Titik)
+            </h3>
+            <span className="text-[11px] text-[#6d788a]">
+              Source: <span className="font-mono text-[#c5d0dc]">{result.wilayah_label}</span>
+            </span>
+          </div>
+          <div className="overflow-x-auto border border-[#2a3240] bg-[#0e1218] rounded">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-[#141922] text-[#8b97a8]">
+                <tr>
+                  <th className="px-3 py-2 font-medium w-10 border-b border-[#232a36]">#</th>
+                  <th className="px-3 py-2 font-medium border-b border-[#232a36]">Titik / Simpang</th>
+                  {result.data_type === "traffic" ? (
+                    <>
+                      <th className="px-3 py-2 font-medium border-b border-[#232a36]">CCTV Masuk (IN)</th>
+                      <th className="px-3 py-2 font-medium border-b border-[#232a36]">CCTV Keluar (OUT)</th>
+                      <th className="px-3 py-2 font-medium text-right border-b border-[#232a36]">Masuk</th>
+                      <th className="px-3 py-2 font-medium text-right border-b border-[#232a36]">Keluar</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="px-3 py-2 font-medium border-b border-[#232a36]">CCTV Terpetakan</th>
+                      <th className="px-3 py-2 font-medium text-right border-b border-[#232a36]">Pria</th>
+                      <th className="px-3 py-2 font-medium text-right border-b border-[#232a36]">Wanita</th>
+                    </>
+                  )}
+                  <th className="px-3 py-2 font-medium text-right border-b border-[#232a36]">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1d2430]">
+                {result.locations.map((loc, idx) => {
+                  const tot = result.totals?.by_location?.[loc.key] || {};
+                  const v1 = result.data_type === "traffic" ? tot.masuk || 0 : tot.pria || 0;
+                  const v2 = result.data_type === "traffic" ? tot.keluar || 0 : tot.wanita || 0;
+                  return (
+                    <tr key={loc.key} className="hover:bg-[#141922]">
+                      <td className="px-3 py-1.5 font-mono text-[#6d788a]">{idx + 1}</td>
+                      <td className="px-3 py-1.5 font-semibold text-[#e7edf5] whitespace-nowrap">{loc.label}</td>
+                      {result.data_type === "traffic" ? (
+                        <>
+                          <td className="px-3 py-1.5 font-mono text-[11px] text-emerald-200/90">
+                            {(loc.in_cctvs || []).length > 0 ? loc.in_cctvs.join(", ") : "-"}
+                          </td>
+                          <td className="px-3 py-1.5 font-mono text-[11px] text-amber-200/90">
+                            {(loc.out_cctvs || []).length > 0 ? loc.out_cctvs.join(", ") : "-"}
+                          </td>
+                        </>
+                      ) : (
+                        <td className="px-3 py-1.5 font-mono text-[11px] text-[#c5d0dc]">
+                          {(loc.cctvs || []).length > 0 ? loc.cctvs.join(", ") : "-"}
+                        </td>
+                      )}
+                      <td className="px-3 py-1.5 font-mono text-right text-emerald-300 tabular-nums">{fmtNum(v1)}</td>
+                      <td className="px-3 py-1.5 font-mono text-right text-amber-300 tabular-nums">{fmtNum(v2)}</td>
+                      <td className="px-3 py-1.5 font-mono text-right text-[#e7edf5] font-semibold tabular-nums">
+                        {fmtNum(v1 + v2)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
             </table>
           </div>
         </div>
