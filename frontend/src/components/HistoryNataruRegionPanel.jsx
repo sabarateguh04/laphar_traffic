@@ -66,12 +66,12 @@ function formatDateShort(iso) {
 }
 
 function reportTitle(periodeLabel, jenisKendaraan, meta) {
-  const base = `HASIL COUNTING TRAFFIC CCTV ${meta?.trafficUpper || "SMART CITY"} HISTORY ${periodeLabel || "NATARU"}`;
+  const base = `HASIL COUNTING TRAFFIC CCTV ${meta?.trafficUpper || "SMART CITY"} HISTORY ${periodeLabel || "OPS LILIN"}`;
   return jenisKendaraan ? `${base} (${jenisKendaraan})` : base;
 }
 
 function peopleReportTitle(periodeLabel, meta) {
-  return `HASIL COUNTING PEOPLE CCTV ${meta?.titleUpper || "SMART CITY"} HISTORY ${periodeLabel || "NATARU"}`;
+  return `HASIL COUNTING PEOPLE CCTV ${meta?.titleUpper || "SMART CITY"} HISTORY ${periodeLabel || "OPS LILIN"}`;
 }
 
 function fmtNum(n) {
@@ -245,7 +245,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
     if (!infoResult?.image_data_url) return;
     const a = document.createElement("a");
     a.href = infoResult.image_data_url;
-    a.download = infoResult.filename || `infografis_prediksi_proyeksi_nataru_${meta.slug}_2026.png`;
+    a.download = infoResult.filename || `infografis_prediksi_proyeksi_ops_lilin_${meta.slug}_2026.png`;
     a.click();
   }
 
@@ -256,7 +256,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
       const res = await getHistoryNataruRegionApi({ wilayah, periode: targetPeriode });
       setApiData(res);
     } catch (err) {
-      setApiError(err.message || `Gagal memuat API History Nataru ${meta.shortName}`);
+      setApiError(err.message || `Gagal memuat API History Ops Lilin ${meta.shortName}`);
     } finally {
       setApiLoading(false);
     }
@@ -294,7 +294,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
       });
       setData(res);
     } catch (err) {
-      setError(err.message || `Gagal memuat data History Nataru ${meta.shortName}`);
+      setError(err.message || `Gagal memuat data History Ops Lilin ${meta.shortName}`);
     } finally {
       setLoading(false);
     }
@@ -307,7 +307,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
       const res = await getHistoryNataruRegionPeople({ wilayah, periode: targetPeriode, force });
       setPeopleData(res);
     } catch (err) {
-      setPeopleError(err.message || `Gagal memuat data Counting People History Nataru ${meta.shortName}`);
+      setPeopleError(err.message || `Gagal memuat data Counting People History Ops Lilin ${meta.shortName}`);
     } finally {
       setPeopleLoading(false);
     }
@@ -338,7 +338,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
   const peopleMaxWanita = allPeopleRows.reduce((m, r) => Math.max(m, r.jumlah_wanita || 0), 0);
 
   function fileBase() {
-    return `history-nataru-${meta.slug}-${data.periode}`;
+    return `history-ops-lilin-${meta.slug}-${data.periode}`;
   }
 
   function handleExportCsv() {
@@ -355,7 +355,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
     const { header1, body, total } = buildMatrix(data, visibleRows);
     const title = reportTitle(data.periode_label, jenisKendaraan);
     const book = new ExcelJS.Workbook();
-    const sheet = book.addWorksheet(`Nataru ${data.periode}`);
+    const sheet = book.addWorksheet(`Ops Lilin ${data.periode}`);
     const colCount = header1.length;
 
     const paint = (cell, fill, font = "FFFFFF", bold = true, border = THEME.borderHead, size = 11) => {
@@ -575,7 +575,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
   const peopleExportDisabled = !peopleData || peopleLoading || Boolean(peopleExporting);
 
   function peopleFileBase() {
-    return `history-nataru-${meta.slug}-people-${peopleData.periode}`;
+    return `history-ops-lilin-${meta.slug}-people-${peopleData.periode}`;
   }
 
   function handlePeopleExportCsv() {
@@ -884,7 +884,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
       <div className="panel p-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap">
           <div>
-            <label className="block text-[11px] text-[#8b97a8] mb-1">Periode Nataru</label>
+            <label className="block text-[11px] text-[#8b97a8] mb-1">Periode Ops Lilin</label>
             <select
               value={periode}
               onChange={(e) => setPeriode(e.target.value)}
@@ -969,7 +969,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
         <div className="panel p-4 flex flex-col gap-3 border-[#2f6fed]/40">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <h3 className="kicker">API History Nataru {meta.shortName} (Traffic + Klasifikasi Kendaraan &amp; People + Klasifikasi Gender)</h3>
+              <h3 className="kicker">API History Ops Lilin {meta.shortName} (Traffic + Klasifikasi Kendaraan &amp; People + Klasifikasi Gender)</h3>
               <p className="text-[11px] text-[#6d788a] mt-0.5">
                 Endpoint publik read-only untuk konsumsi eksternal. Parameter <code className="bg-[#0e1218] px-1 rounded">periode</code>:{" "}
                 <code className="bg-[#0e1218] px-1 rounded">all</code>,{" "}
@@ -1025,7 +1025,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
                 type="button"
                 onClick={() =>
                   downloadBlob(
-                    `history-nataru-${meta.slug}-api-${apiPeriode}.json`,
+                    `history-ops-lilin-${meta.slug}-api-${apiPeriode}.json`,
                     new Blob([JSON.stringify(apiData, null, 2)], { type: "application/json;charset=utf-8;" })
                   )
                 }
@@ -1129,7 +1129,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
 
       <div className="panel p-2 overflow-hidden">
         {loading && !data ? (
-          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data History Nataru {meta.shortName}...</div>
+          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data History Ops Lilin {meta.shortName}...</div>
         ) : data ? (
           <div className="overflow-x-auto rounded border border-[#203864]">
             <table
@@ -1339,7 +1339,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
 
       <div className="panel p-2 overflow-hidden">
         {peopleLoading && !peopleData ? (
-          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data Counting People History Nataru {meta.shortName}...</div>
+          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data Counting People History Ops Lilin {meta.shortName}...</div>
         ) : peopleData ? (
           <div className="overflow-x-auto rounded border border-[#203864]">
             <table
@@ -1599,7 +1599,7 @@ export default function HistoryNataruRegionPanel({ wilayah = "sc-bali", isAdmin 
         title={
           infoLoading
             ? `Sedang Membuat Infografis ${meta.shortName}...`
-            : `Memuat Data History Nataru ${meta.shortName}...`
+            : `Memuat Data History Ops Lilin ${meta.shortName}...`
         }
         subtitle={
           infoLoading

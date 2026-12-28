@@ -295,7 +295,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
                   setMenuOpen(false);
                 }}
               >
-                History Nataru Jogja
+                History Ops Lilin Jogja
               </button>
               <button
                 type="button"
@@ -305,7 +305,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
                   setMenuOpen(false);
                 }}
               >
-                History Nataru Bandung
+                History Ops Lilin Bandung
               </button>
               <button
                 type="button"
@@ -315,7 +315,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
                   setMenuOpen(false);
                 }}
               >
-                History Nataru Bali
+                History Ops Lilin Bali
               </button>
               <button
                 type="button"
@@ -325,7 +325,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
                   setMenuOpen(false);
                 }}
               >
-                History Nataru Medan
+                History Ops Lilin Medan
               </button>
               <button
                 type="button"
@@ -335,7 +335,7 @@ export default function IntegrationPage({ userRole = "operator" }) {
                   setMenuOpen(false);
                 }}
               >
-                History Nataru Solo
+                History Ops Lilin Solo
               </button>
             </div>
 
@@ -414,15 +414,15 @@ export default function IntegrationPage({ userRole = "operator" }) {
                       : tab === "sm_analitik_api"
                         ? "Dokumentasi & live test API /get-cctv, /daily/traffic, /daily/people"
                         : tab === "history_nataru"
-                          ? "History Nataru Jogja (Operasi Lilin 2024, 2025, 2026)"
+                          ? "History Ops Lilin Jogja (Operasi Lilin Progo 2024, 2025, 2026)"
                           : tab === "history_nataru_bandung"
-                            ? "History Nataru Bandung (Operasi Lilin 2025, 2026 — SC Bandung)"
+                            ? "History Ops Lilin Bandung (Operasi Lilin Lodaya 2025, 2026 — SC Bandung)"
                             : tab === "history_nataru_bali"
-                              ? "History Nataru Bali (Operasi Lilin 2023, 2024, 2025, 2026 — Smart Province Bali)"
+                              ? "History Ops Lilin Bali (Operasi Lilin Agung 2023, 2024, 2025, 2026 — Smart Province Bali)"
                               : tab === "history_nataru_medan"
-                                ? "History Nataru Medan (Operasi Lilin 2023, 2024, 2025, 2026 — SC Medan)"
+                                ? "History Ops Lilin Medan (Operasi Lilin Toba 2023, 2024, 2025, 2026 — SC Medan)"
                                 : tab === "history_nataru_solo"
-                                  ? "History Nataru Solo (Operasi Lilin 2023, 2024, 2025, 2026 — SC Solo)"
+                                  ? "History Ops Lilin Solo (Operasi Lilin Candi 2023, 2024, 2025, 2026 — SC Solo)"
                                   : tab === "custom_data"
                                     ? "Custom Data Builder — Traffic / People, Harian / Per-Jam, Simpan Preset & Infografis"
                                     : tab === "laphar"

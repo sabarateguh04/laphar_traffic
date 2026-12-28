@@ -35,12 +35,12 @@ function formatDateShort(iso) {
 }
 
 function reportTitle(periodeLabel, jenisKendaraan) {
-  const base = `HASIL COUNTING TRAFFIC CCTV SMART PROVINCE BATAS PROVINSI DIY-JAWA TENGAH HISTORY ${periodeLabel || "NATARU"}`;
+  const base = `HASIL COUNTING TRAFFIC CCTV SMART PROVINCE BATAS PROVINSI DIY-JAWA TENGAH HISTORY ${periodeLabel || "OPS LILIN"}`;
   return jenisKendaraan ? `${base} (${jenisKendaraan})` : base;
 }
 
 function peopleReportTitle(periodeLabel) {
-  return `HASIL COUNTING PEOPLE CCTV SMART PROVINCE HISTORY ${periodeLabel || "NATARU"}`;
+  return `HASIL COUNTING PEOPLE CCTV SMART PROVINCE HISTORY ${periodeLabel || "OPS LILIN"}`;
 }
 
 function fmtNum(n) {
@@ -203,7 +203,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       setInfoResult(res);
       setShowInfoModal(true);
     } catch (err) {
-      setInfoError(err.message || "Gagal membuat Infografis Perbandingan Nataru");
+      setInfoError(err.message || "Gagal membuat Infografis Perbandingan Ops Lilin");
     } finally {
       setInfoLoading(false);
     }
@@ -213,7 +213,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
     if (!infoResult?.image_data_url) return;
     const a = document.createElement("a");
     a.href = infoResult.image_data_url;
-    a.download = infoResult.filename || "infografis_perbandingan_nataru_jogja_2024_2026.png";
+    a.download = infoResult.filename || "infografis_prediksi_proyeksi_ops_lilin_progo_2024_2026.png";
     a.click();
   }
 
@@ -224,7 +224,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       const res = await getHistoryNataruJogjaApi({ periode: targetPeriode });
       setApiData(res);
     } catch (err) {
-      setApiError(err.message || "Gagal memuat API History Nataru Jogja");
+      setApiError(err.message || "Gagal memuat API History Ops Lilin Jogja");
     } finally {
       setApiLoading(false);
     }
@@ -261,7 +261,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       });
       setData(res);
     } catch (err) {
-      setError(err.message || "Gagal memuat data History Nataru Jogja");
+      setError(err.message || "Gagal memuat data History Ops Lilin Jogja");
     } finally {
       setLoading(false);
     }
@@ -274,7 +274,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       const res = await getHistoryNataruJogjaPeople({ periode: targetPeriode, force });
       setPeopleData(res);
     } catch (err) {
-      setPeopleError(err.message || "Gagal memuat data Counting People History Nataru Jogja");
+      setPeopleError(err.message || "Gagal memuat data Counting People History Ops Lilin Jogja");
     } finally {
       setPeopleLoading(false);
     }
@@ -305,7 +305,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
   const peopleMaxWanita = allPeopleRows.reduce((m, r) => Math.max(m, r.jumlah_wanita || 0), 0);
 
   function fileBase() {
-    return `history-nataru-jogja-${data.periode}`;
+    return `history-ops-lilin-jogja-${data.periode}`;
   }
 
   function handleExportCsv() {
@@ -322,7 +322,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
     const { header1, body, total } = buildMatrix(data, visibleRows);
     const title = reportTitle(data.periode_label, jenisKendaraan);
     const book = new ExcelJS.Workbook();
-    const sheet = book.addWorksheet(`Nataru ${data.periode}`);
+    const sheet = book.addWorksheet(`Ops Lilin ${data.periode}`);
     const colCount = header1.length;
 
     const paint = (cell, fill, font = "FFFFFF", bold = true, border = THEME.borderHead, size = 11) => {
@@ -542,7 +542,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
   const peopleExportDisabled = !peopleData || peopleLoading || Boolean(peopleExporting);
 
   function peopleFileBase() {
-    return `history-nataru-jogja-people-${peopleData.periode}`;
+    return `history-ops-lilin-jogja-people-${peopleData.periode}`;
   }
 
   function handlePeopleExportCsv() {
@@ -851,7 +851,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       <div className="panel p-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap">
           <div>
-            <label className="block text-[11px] text-[#8b97a8] mb-1">Periode Nataru</label>
+            <label className="block text-[11px] text-[#8b97a8] mb-1">Periode Ops Lilin</label>
             <select
               value={periode}
               onChange={(e) => setPeriode(e.target.value)}
@@ -936,7 +936,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
         <div className="panel p-4 flex flex-col gap-3 border-[#2f6fed]/40">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <h3 className="kicker">API History Nataru Jogja (Traffic + Klasifikasi Kendaraan &amp; People + Klasifikasi Gender)</h3>
+              <h3 className="kicker">API History Ops Lilin Jogja (Traffic + Klasifikasi Kendaraan &amp; People + Klasifikasi Gender)</h3>
               <p className="text-[11px] text-[#6d788a] mt-0.5">
                 Endpoint publik read-only untuk konsumsi eksternal. Parameter <code className="bg-[#0e1218] px-1 rounded">periode</code>:{" "}
                 <code className="bg-[#0e1218] px-1 rounded">all</code>,{" "}
@@ -993,7 +993,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                 type="button"
                 onClick={() =>
                   downloadBlob(
-                    `history-nataru-jogja-api-${apiPeriode}.json`,
+                    `history-ops-lilin-jogja-api-${apiPeriode}.json`,
                     new Blob([JSON.stringify(apiData, null, 2)], { type: "application/json;charset=utf-8;" })
                   )
                 }
@@ -1071,7 +1071,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
                   <rect x="3" y="3" width="18" height="18" rx="2" />
                   <path d="M7 16v-4M12 16V8M17 16v-6" />
                 </svg>
-                Generate Infografis Perbandingan Nataru (2024–2026)
+                Generate Infografis Prediksi &amp; Proyeksi Lilin Progo (2024–2026)
               </>
             )}
           </button>
@@ -1097,7 +1097,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
 
       <div className="panel p-2 overflow-hidden">
         {loading && !data ? (
-          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data History Nataru Jogja...</div>
+          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data History Ops Lilin Jogja...</div>
         ) : data ? (
           <div className="overflow-x-auto rounded border border-[#203864]">
             <table
@@ -1307,7 +1307,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
 
       <div className="panel p-2 overflow-hidden">
         {peopleLoading && !peopleData ? (
-          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data Counting People History Nataru Jogja...</div>
+          <div className="p-6 text-center text-xs text-[#8b97a8]">Memuat data Counting People History Ops Lilin Jogja...</div>
         ) : peopleData ? (
           <div className="overflow-x-auto rounded border border-[#203864]">
             <table
@@ -1564,7 +1564,7 @@ export default function HistoryNataruJogjaPanel({ isAdmin = false }) {
       )}
       <LoadingModal
         open={infoLoading || loading || peopleLoading}
-        title={infoLoading ? "Sedang Membuat Infografis Jogja..." : "Memuat Data History Nataru Jogja..."}
+        title={infoLoading ? "Sedang Membuat Infografis Ops Lilin Progo..." : "Memuat Data History Ops Lilin Jogja..."}
         subtitle={
           infoLoading
             ? "Menyiapkan infografis Prediksi & Proyeksi Operasi Lilin 2026, mohon tunggu sebentar..."
